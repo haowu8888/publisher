@@ -2,6 +2,26 @@
 
 Publisher 是一个 Windows 桌面发布工具。视频和 Markdown 图文统一入库，选好创作平台后，可批量发布或分别为视频和图文安排定时发布。
 
+## 使用截图
+
+### 整理素材并选择发布平台
+
+![Publisher 素材库：视频与文章分类、平台选择和发布记录](docs/screenshots/library.png)
+
+把视频或 Markdown 文件拖入「素材库」，选中一条素材后调整标题、简介、标签和封面，再勾选目标平台。已发布的平台会显示状态，便于检查同一份内容的分发进度。
+
+### 安排视频与图文的发布时间
+
+![Publisher 定时发布：分别配置视频和文章的时段、批次与平台](docs/screenshots/scheduler.png)
+
+在「定时发布」页分别设置视频和文章的时段、每批数量及发布平台，下方可调整待发布队列。开启前先在「账号」页完成登录；定时运行期间需要保持应用运行。
+
+### 查看结果和处理失败任务
+
+![Publisher 任务页：各平台发布状态、进度和操作入口](docs/screenshots/tasks.png)
+
+在「任务」页按视频或文章查看发布结果。人工确认的任务在平台提交后点「我已提交」；失败任务可查看原因和截图，处理后再重试。以上图片来自实际运行的桌面应用。
+
 ## 下载
 
 在 [Windows 下载页](https://cloudreve.haowu.fun/s/19I6) 获取 x64 安装包 `Publisher-*-setup.exe` 或免安装版 `Publisher-*-portable.zip`。免安装版解压后运行 `Publisher.exe`。应用需要 WebView2 Runtime 和 Chrome 或 Edge。

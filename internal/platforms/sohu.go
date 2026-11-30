@@ -37,6 +37,20 @@ var sohuStatements = map[string]string{
 
 // sohuVideo uploads a video. The form shows once the file is chosen, and
 // is filled while the video uploads.
+// sohuText drops emoji, which Sohu turns down on submit with 简介包含不支持的符号，
+// 请修改重试: characters beyond the BMP, the BMP's emoji blocks (misc symbols,
+// dingbats, arrows and stars) and the joiners and selectors that build them.
+func sohuText(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		switch {
+		case r > 0xFFFF, r >= 0x2600 && r <= 0x27BF, r >= 0x2B00 && r <= 0x2BFF,
+			r >= 0xFE00 && r <= 0xFE0F, r == 0x200D, r == 0x20E3:
+			return -1
+		}
+		return r
+	}, s))
+}
+
 func sohuVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	m := j.Material
 	page, err := openForm(ctx, b, sohuCenter, j)
@@ -53,7 +67,7 @@ func sohuVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	if err != nil {
 		return errors.New("未找到标题输入框")
 	}
-	if err := fill(page, title, fitTitle(m.Title, sohuVideoLimits.Title)); err != nil {
+	if err := fill(page, title, fitTitle(sohuText(m.Title), sohuVideoLimits.Title)); err != nil {
 		return err
 	}
 	if err := sohuVideoTopics(ctx, page, j); err != nil {
@@ -65,7 +79,7 @@ func sohuVideo(ctx context.Context, b *browser.Browser, j Job) error {
 		if err != nil {
 			return errors.New("未找到简介输入框")
 		}
-		if err := fill(page, desc, truncate(m.Description, sohuVideoLimits.Text)); err != nil {
+		if err := fill(page, desc, truncate(sohuText(m.Description), sohuVideoLimits.Text)); err != nil {
 			return err
 		}
 	}
@@ -265,7 +279,7 @@ func sohuPost(ctx context.Context, b *browser.Browser, j Job) error {
 	if !strings.Contains(text, strings.TrimSpace(m.Title)) {
 		text = strings.TrimSpace(m.Title + "\n" + text)
 	}
-	text = sohuPostLimits.fitText(text, m.Tags)
+	text = sohuPostLimits.fitText(sohuText(text), m.Tags)
 	if err := pasteHTML(editor, paragraphsHTML(text), text); err != nil {
 		return err
 	}

@@ -92,6 +92,19 @@ func TestIqiyiText(t *testing.T) {
 	}
 }
 
+// TestSohuText drops emoji, which Sohu refuses, and keeps the rest.
+func TestSohuText(t *testing.T) {
+	for in, want := range map[string]string{
+		"豆包开始试水付费订阅，基础版仍免费 🫘":  "豆包开始试水付费订阅，基础版仍免费",
+		"温度 30℃ → 很热 ✨❤️ 100%": "温度 30℃ → 很热  100%",
+		"👨‍💻 程序员 1️⃣":          "程序员 1",
+	} {
+		if got := sohuText(in); got != want {
+			t.Errorf("sohuText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // TestHalfLen counts ASCII as half a character, as Mango TV does.
 func TestHalfLen(t *testing.T) {
 	for in, want := range map[string]float64{"AI": 1, "人工智能": 4, "LangChain": 4.5, "AI开发": 3} {
