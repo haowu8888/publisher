@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -13,6 +14,33 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/input"
 )
+
+var (
+	// xhsLink is a web address: with a scheme, starting www., or a bare
+	// domain on a common ending (github.com/x), but not Node.js.
+	xhsLink = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s，。！？、；：“”‘’（）《》【】<>"]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|cn|net|org|io|ai|dev|app|co|me|xyz|top|cc|tv|info|so|sh|gg|ly|hk)\b(?:/[^\s，。！？、；：“”‘’（）《》【】<>"]*)?`)
+	// xhsLabel is what is left of a line that only introduced a link,
+	// such as "原文：", "- 来源:" or "项目地址".
+	xhsLabel = regexp.MustCompile(`^[\s\-*·•]*(?:[^\s:：]{0,8}[:：]|(?i:原文|来源|出处|链接|地址|官网|项目|仓库|github|(?:项目|下载|原文|文章|仓库|官网|论文)(?:地址|链接)))?[\s()（）]*$`)
+)
+
+// xhsNoLinks leaves the web addresses out of a note's text: Xiaohongshu
+// takes a note with one for advertising and holds it as a violation.
+// Lines that were only a label and a link go with them.
+func xhsNoLinks(text string) string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		cut := xhsLink.ReplaceAllString(line, "")
+		if cut != line {
+			if xhsLabel.MatchString(cut) {
+				continue
+			}
+			cut = strings.TrimRight(strings.Join(strings.Fields(cut), " "), " ：:")
+		}
+		out = append(out, cut)
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
 
 const xhsPublishURL = "https://creator.xiaohongshu.com/publish/publish?source=official&target="
 
@@ -61,7 +89,7 @@ func publishXiaohongshu(ctx context.Context, b *browser.Browser, j Job) error {
 	case desc == "":
 		desc = truncate(plainText(articleBody(m)), 200)
 	}
-	desc = xhsLimits.fitText(desc, m.Tags)
+	desc = xhsLimits.fitText(xhsNoLinks(desc), m.Tags)
 	if m.Kind == store.KindArticle && len(images) > 0 {
 		if err := pasteHTML(editor, paragraphsHTML(desc), desc); err != nil {
 			return err

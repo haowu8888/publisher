@@ -636,8 +636,10 @@ const noteSel = `[class*="toast"], [class*="message"], [class*="Message"], [clas
 // such as 「请选择信息来源」 is gone in seconds, long before a submit is
 // given up on, while the page's fixed hints stay: those would be all that
 // pageNotes found then. One started already, before a submit's click,
-// keeps going.
-const watchNotes = `() => {
+// keeps going. Elements in skip, a selector for a page's panels that change
+// on their own and are no answer to the submit, are left out, here and by
+// pageNotes.
+const watchNotes = `(skip) => {
 	if (window.__pubNotes) return;
 	const norm = (t) => (t || "").trim().replace(/\s+/g, " ");
 	const roots = [document, ` + chRoot + `].filter(Boolean);
@@ -647,7 +649,7 @@ const watchNotes = `() => {
 	const grab = () => {
 		queued = false;
 		for (const r of roots) for (const e of r.querySelectorAll(` + "`" + noteSel + "`" + `)) {
-			if (!e.getClientRects().length) continue;
+			if (!e.getClientRects().length || (skip && e.closest(skip))) continue;
 			const t = norm(e.innerText);
 			if (t && t.length < 200 && !base.includes(t) && !notes.includes(t) && notes.length < 50) notes.push(t);
 		}
@@ -656,13 +658,16 @@ const watchNotes = `() => {
 		if (!queued) { queued = true; setTimeout(grab, 100); }
 	});
 	for (const r of roots) ob.observe(r, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style"] });
-	window.__pubNotes = { ob, notes };
+	window.__pubNotes = { ob, notes, skip };
 }`
 
-// startNotes runs watchNotes. waitPublished does, but a submit that may
-// first be refused, or asks to confirm before waitPublished, should call it
+// startNotes runs watchNotes, leaving out the elements in skip, if given.
+// waitPublished does, but a submit that may first be refused, asks to
+// confirm before waitPublished, or has panels to skip, should call it
 // before its click.
-func startNotes(page *rod.Page) { page.Timeout(evalTimeout).Eval(watchNotes) }
+func startNotes(page *rod.Page, skip ...string) {
+	page.Timeout(evalTimeout).Eval(watchNotes, strings.Join(skip, ", "))
+}
 
 // newNotes returns what watchNotes recorded, but for texts that are part
 // of a longer one and for Dayu's notice, which comes and goes on its own,
@@ -684,8 +689,9 @@ func pageNotes(page *rod.Page) string {
 	res, err := page.Timeout(evalTimeout).Eval(`() => {
 		const sel = '[class*="toast"], [class*="message"], [class*="Message"], [class*="dialog"], [class*="modal"], [class*="tips"], [role="alert"], [role="dialog"]';
 		const roots = [document, ` + chRoot + `].filter(Boolean);
+		const skip = window.__pubNotes?.skip;
 		const texts = roots.flatMap((r) => [...r.querySelectorAll(sel)])
-			.filter((e) => e.getClientRects().length > 0)
+			.filter((e) => e.getClientRects().length > 0 && !(skip && e.closest(skip)))
 			.map((e) => e.innerText.trim().replace(/\s+/g, " "))
 			.filter((t) => t && t.length < 200);
 		return [...new Set(texts)].filter((t, i, all) => !all.some((o, j) => j !== i && o !== t && o.includes(t))).slice(0, 4).join("；");

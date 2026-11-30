@@ -441,6 +441,12 @@ func neVideoFrame(ctx context.Context, page *rod.Page) error {
 	}
 }
 
+// nePanels are the article form's side panels, 发文助手 (its typo check,
+// 「1处错别字 一键采纳」) and the AI helper. They change on their own, so
+// they are no answer to a submit: once taken for one, a 发布 the form
+// ignored was not clicked again.
+const nePanels = `.assistent-area, [class*=articleAi]`
+
 // neSubmit clicks 发布 and waits for the publish to show.
 func neSubmit(ctx context.Context, page *rod.Page, j Job, note string) error {
 	j.Report("提交发布")
@@ -448,6 +454,7 @@ func neSubmit(ctx context.Context, page *rod.Page, j Job, note string) error {
 	// filled, saying nothing (seen with an article, its pictures just
 	// stored); a later click publishes. One that went through leaves the
 	// form, so a click is never repeated after the page has answered.
+	startNotes(page, nePanels)
 	for try := 1; ; try++ {
 		if err := clickVisible(ctx, page, "button.ne-button-color-primary", "^发布$", 10*time.Second); err != nil {
 			return err
@@ -586,25 +593,40 @@ func neInsertPicture(ctx context.Context, page *rod.Page, path string) error {
 	if err := in.SetFiles([]string{path}); err != nil {
 		return err
 	}
+	// 确定 is sometimes ignored though enabled (2026-11-29, the third of six
+	// pictures), so it is clicked again every 3 seconds until the dialog
+	// closes.
+	var clicked time.Time
 	for deadline := time.Now().Add(time.Minute); ; {
-		res, err := page.Timeout(evalTimeout).Eval(`(modal) => {
-			const ok = document.querySelector(modal + " .s-confirm-btn");
-			if (ok && !ok.disabled) { ok.click(); return true; }
-			return false;
-		}`, modal)
-		if err == nil && res.Value.Bool() {
-			break
+		click := time.Since(clicked) > 3*time.Second
+		res, err := page.Timeout(evalTimeout).Eval(`(modal, click) => {
+			const m = [...document.querySelectorAll(modal)].find((e) => e.getClientRects().length);
+			if (!m) return "gone";
+			const ok = m.querySelector(".s-confirm-btn");
+			if (!ok || ok.disabled) return "";
+			if (click) ok.click();
+			return "ready";
+		}`, modal, click)
+		if err == nil {
+			if v := res.Value.Str(); v == "gone" {
+				break
+			} else if v == "ready" && click {
+				if clicked.IsZero() {
+					deadline = time.Now().Add(30 * time.Second)
+				}
+				clicked = time.Now()
+			}
 		}
 		if time.Now().After(deadline) {
 			page.Timeout(evalTimeout).Eval(`(modal) => document.querySelector(modal + " .ne-modal-close")?.click()`, modal)
-			return errors.New("没有上传成功")
+			if clicked.IsZero() {
+				return errors.New("没有上传成功")
+			}
+			return errors.New("点「确定」没有反应")
 		}
 		if err := sleep(ctx, time.Second); err != nil {
 			return err
 		}
-	}
-	if err := waitGone(ctx, page, modal, 10*time.Second); err != nil {
-		return err
 	}
 	for deadline := time.Now().Add(30 * time.Second); ; {
 		res, err := page.Timeout(evalTimeout).Eval(`() => document.querySelectorAll(".public-DraftEditor-content img").length`)

@@ -195,3 +195,18 @@ func TestKuaishouFit(t *testing.T) {
 		t.Errorf("kuaishouFit(%q) = %q", short, got)
 	}
 }
+
+func TestXhsNoLinks(t *testing.T) {
+	for in, want := range map[string]string{
+		"看这里 https://github.com/a/b，很好用":          "看这里 ，很好用",
+		"第一段\n原文：https://x.com/a/status/1\n第二段":   "第一段\n第二段",
+		"- 来源: github.com/anthropics/claude-code": "",
+		"官网 www.example.cn 上可以下载":                 "官网 上可以下载",
+		"Node.js 和 GPT-4.5 不是链接，3.14 也不是":         "Node.js 和 GPT-4.5 不是链接，3.14 也不是",
+		"结尾有链接 https://a.com/x":                   "结尾有链接",
+	} {
+		if got := xhsNoLinks(in); got != want {
+			t.Errorf("xhsNoLinks(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
