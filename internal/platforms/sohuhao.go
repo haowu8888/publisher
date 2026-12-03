@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -185,6 +186,55 @@ func shArticle(ctx context.Context, b *browser.Browser, j Job) error {
 	return shSubmit(ctx, page, j, note)
 }
 
+// shStartUpload gives the file input sel the video at path and waits for
+// formSel. The page first says 「正在准备上传…」 (it reads the whole file
+// before uploading), which took over 30 seconds for a 9 MB video on
+// 2026-12-03, so it waits while that shows; giving the file again then
+// would add a second video. Only a page that shows nothing of it is
+// given the file once more.
+func shStartUpload(ctx context.Context, page *rod.Page, sel, path, formSel string) error {
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("文件不可读: %w", err)
+	}
+	if _, err := waitElement(ctx, page, sel, "mp.sohu.com"); err != nil {
+		return err
+	}
+	preparing := func() bool {
+		res, err := page.Timeout(evalTimeout).Eval(bodyText)
+		return err == nil && strings.Contains(res.Value.Str(), "正在准备上传")
+	}
+	for try := 0; try < 2; try++ {
+		if err := sleep(ctx, 2*time.Second); err != nil {
+			return err
+		}
+		in, err := page.Element(sel)
+		if err != nil {
+			return err
+		}
+		if err := in.SetFiles([]string{path}); err != nil {
+			return err
+		}
+		quiet := time.Now().Add(15 * time.Second)
+		for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); {
+			if ok, _, _ := page.Timeout(evalTimeout).Has(formSel); ok {
+				return nil
+			}
+			if preparing() {
+				quiet = time.Now().Add(15 * time.Second)
+			} else if time.Now().After(quiet) {
+				break
+			}
+			if err := sleep(ctx, time.Second); err != nil {
+				return err
+			}
+		}
+		if preparing() {
+			return errors.New("页面「正在准备上传」3 分钟还没好")
+		}
+	}
+	return errors.New("页面没有开始上传，发布页可能已改版")
+}
+
 // shVideo uploads a video. Its form shows once the file is chosen, and is
 // filled while the video uploads; its title starts as the file's name.
 func shVideo(ctx context.Context, b *browser.Browser, j Job) error {
@@ -195,7 +245,7 @@ func shVideo(ctx context.Context, b *browser.Browser, j Job) error {
 		return err
 	}
 	const titleSel = `.publish-title input[placeholder^="请输入标题"]`
-	if err := startUpload(ctx, page, fileSel, "mp.sohu.com", m.VideoPath, titleSel); err != nil {
+	if err := shStartUpload(ctx, page, fileSel, m.VideoPath, titleSel); err != nil {
 		return err
 	}
 	if err := shQuota(ctx, page); err != nil {

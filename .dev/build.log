@@ -3,7 +3,7 @@ $ mygo build -platform "windows/amd64"
   MyGo!!!!! v0.8.3  build
 
   o Generating the TypeScript client
-  √ src/mygo.ts is up to date  1.9s
+  √ src/mygo.ts is up to date  8.7s
   o Building the frontend
   web | $ tsc --noEmit && vite build
   web | [36mvite v8.3.7 [32mbuilding client environment for production...[36m[39m
@@ -15,15 +15,15 @@ $ mygo build -platform "windows/amd64"
   web | dist/assets/index-bWz_Ff8j.css  19.47 kB │ gzip:  4.61 kB
   web | dist/assets/index-DwTU6qaO.js   57.92 kB │ gzip: 20.16 kB
   web |
-  web | [32m✓ built in 116ms[39m
-  √ Built the frontend  1.3s
+  web | [32m✓ built in 77ms[39m
+  √ Built the frontend  1.0s
   o Compiling windows/amd64
-  √ Compiled windows/amd64  9.1s
+  √ Compiled windows/amd64  8.6s
   o Creating publisher-setup-0.1.0-amd64.exe
-  √ Created publisher-setup-0.1.0-amd64.exe  12.6s
+  √ Created publisher-setup-0.1.0-amd64.exe  14.8s
   i Copied 2 resources next to the executable
 
-  √ Built Publisher 0.1.0 in 32.7s
+  √ Built Publisher 0.1.0 in 40.5s
 
     build/windows-amd64/
       Publisher.exe                      18.2 MB
