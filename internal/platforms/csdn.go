@@ -376,6 +376,23 @@ func csdnStartUpload(ctx context.Context, page *rod.Page, sel, path, formSel str
 	}
 }
 
+// csdnVideoTagSync hands the form the tags the tag box shows, once the form
+// has its list of CSDN's tags, and reports whether the form has them. The
+// form loads that list when it opens; a tag added before it is in only
+// shows, as the form's handler fails on the missing list, and 发布 then
+// says 请填写标签 (2026-12-05).
+const csdnVideoTagSync = `() => {
+	let el = document.querySelector(".video_mark_selection");
+	while (el && !el.__vue__) el = el.parentElement;
+	const box = el?.__vue__;
+	let form = box;
+	while (form && !form.ruleForm) form = form.$parent;
+	if (!form?.taglist) return false;
+	const tags = box.selected.toString();
+	if (form.tagstring !== tags) box.$emit("saveTags", tags);
+	return tags !== "" && form.tagstring === tags;
+}`
+
 // csdnVideoTags types the tags into the tag box, each ended with Enter;
 // those too long for it are left out, and csdnTag added when none is in.
 func csdnVideoTags(ctx context.Context, page *rod.Page, tags []string) error {
@@ -419,7 +436,17 @@ func csdnVideoTags(ctx context.Context, page *rod.Page, tags []string) error {
 	if count() == 0 {
 		return errors.New("视频标签没加上")
 	}
-	return nil
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		if res, err := page.Timeout(evalTimeout).Eval(csdnVideoTagSync); err == nil && res.Value.Bool() {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("标签显示了，但没写进表单（CSDN 的标签列表 30 秒没加载出来）")
+		}
+		if err := sleep(ctx, time.Second); err != nil {
+			return err
+		}
+	}
 }
 
 // csdnVideoUploaded waits until the video is uploaded: the upload box then
