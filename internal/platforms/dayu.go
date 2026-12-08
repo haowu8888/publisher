@@ -85,7 +85,7 @@ func dayuVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	}
 	if len(m.Tags) > 0 {
 		j.Report("填写标签")
-		if err := dayuTags(ctx, page, m.Tags); err != nil {
+		if err := dayuTags(ctx, page, ".article-write_video-tags", m.Tags); err != nil {
 			return err
 		}
 	}
@@ -93,8 +93,12 @@ func dayuVideo(ctx context.Context, b *browser.Browser, j Job) error {
 		return err
 	}
 
-	if err := dayuUploaded(ctx, page, j); err != nil {
+	upright, err := dayuUploaded(ctx, page, j)
+	if err != nil {
 		return err
+	}
+	if upright {
+		return dayuMini(ctx, page, j)
 	}
 	note, err := setCover(ctx, page, j, dayuVideoCover)
 	if err != nil {
@@ -129,11 +133,11 @@ func dayuCategoryPick(ctx context.Context, page *rod.Page, name string) error {
 	return nil
 }
 
-// dayuTags types the tags into the tag box, each ended with Enter, which
-// leaves the tag as an input of its own and adds a new one for the next.
-// A tag takes 10 characters at most; longer ones are left out.
-func dayuTags(ctx context.Context, page *rod.Page, tags []string) error {
-	box, err := find(page, ".article-write_video-tags", 5*time.Second)
+// dayuTags types the tags into the tag box sel, each ended with Enter,
+// which leaves the tag as an input of its own and adds a new one for the
+// next. A tag takes 10 characters at most; longer ones are left out.
+func dayuTags(ctx context.Context, page *rod.Page, sel string, tags []string) error {
+	box, err := find(page, sel, 5*time.Second)
 	if err != nil {
 		return errors.New("未找到视频标签")
 	}
@@ -144,7 +148,7 @@ func dayuTags(ctx context.Context, page *rod.Page, tags []string) error {
 		if len([]rune(t)) > 10 {
 			continue
 		}
-		in, err := page.Timeout(5 * time.Second).ElementByJS(rod.Eval(`() => [...document.querySelectorAll(".article-write_video-tags input")].pop() ?? null`))
+		in, err := page.Timeout(5 * time.Second).ElementByJS(rod.Eval(`(sel) => [...document.querySelectorAll(sel + " input")].pop() ?? null`, sel))
 		if err != nil {
 			return errors.New("未找到视频标签输入框")
 		}
@@ -169,15 +173,15 @@ func dayuTags(ctx context.Context, page *rod.Page, tags []string) error {
 
 // dayuStatement picks the information source (信息来源) for the
 // material's statement. It is required, so a material without one, as
-// articles mostly are, gets 无需标注. The video form and the article form
-// lay the choices out differently.
+// articles mostly are, gets 无需标注. The video, mini video and article
+// forms lay the choices out differently.
 func dayuStatement(page *rod.Page, statement string) error {
 	s, ok := dayuStatements[statement]
 	if !ok {
 		s = "无需标注"
 	}
 	res, err := page.Timeout(evalTimeout).Eval(`(s) => {
-		const radio = document.querySelector('.source-remark-detail input[value="' + s + '"], .article-write-source-remark input[value="' + s + '"]');
+		const radio = document.querySelector(['.source-remark-detail', '.source-remark', '.article-write-source-remark'].map((f) => f + ' input[value="' + s + '"]').join(", "));
 		if (radio && !radio.checked) radio.closest("label").click();
 		return !!radio && radio.checked;
 	}`, s)
@@ -194,34 +198,124 @@ func dayuStatement(page *rod.Page, statement string) error {
 var dayuUploading = regexp.MustCompile(`(\d{1,3}(?:\.\d+)?%)`)
 
 // dayuUploaded waits until the video is uploaded: the page then says 视频上传
-// 成功 while Dayu processes it, which a submit need not wait for.
-func dayuUploaded(ctx context.Context, page *rod.Page, j Job) error {
+// 成功 while Dayu processes it, which a submit need not wait for. The form
+// has no 上传失败 of its own, so one already there when it first looks is
+// news too: an expired login fails the upload at once, before the form is
+// filled, and shows 登录过期 dialogs. It tells whether Dayu found the video
+// upright (检测为竖版视频), which then goes out as a mini video (小视频).
+func dayuUploaded(ctx context.Context, page *rod.Page, j Job) (upright bool, err error) {
 	start := time.Now()
-	var watch uploadWatch
+	var done time.Time
 	for {
 		res, err := page.Timeout(evalTimeout).Eval(`() => {
 			const box = document.querySelector(".article-write_video-container, [class*=video-upload], [class*=upload-progress]");
 			return { text: document.body.innerText, box: box ? box.innerText : "" };
 		}`)
 		if err != nil {
-			return fmt.Errorf("页面无响应: %w", err)
+			return false, fmt.Errorf("页面无响应: %w", err)
 		}
 		text := res.Value.Get("text").Str()
-		if err := watch.check(page, text); err != nil {
-			return err
+		if loginLost.MatchString(text) {
+			return false, ErrNotLoggedIn
+		}
+		if uploadFailed.MatchString(text) {
+			if notes := pageNotes(page); notes != "" {
+				return false, fmt.Errorf("视频上传失败，页面显示：%s", notes)
+			}
+			return false, errors.New("视频上传失败，请在浏览器中查看页面提示后重试")
 		}
 		if strings.Contains(text, "上传成功") {
-			return nil
+			// 检测为横版/竖版视频 shows with it, or just after.
+			if strings.Contains(text, "检测为") || !done.IsZero() && time.Since(done) > 10*time.Second {
+				return strings.Contains(text, "竖版视频") || strings.Contains(text, "小视频】发布"), nil
+			}
+			if done.IsZero() {
+				done = time.Now()
+			}
+		} else {
+			step := fmt.Sprintf("上传视频中（已用 %s）", time.Since(start).Round(time.Second))
+			if pct := dayuUploading.FindString(res.Value.Get("box").Str()); pct != "" {
+				step = fmt.Sprintf("上传视频中 %s（已用 %s）", pct, time.Since(start).Round(time.Second))
+			}
+			j.Report(step)
 		}
-		step := fmt.Sprintf("上传视频中（已用 %s）", time.Since(start).Round(time.Second))
-		if pct := dayuUploading.FindString(res.Value.Get("box").Str()); pct != "" {
-			step = fmt.Sprintf("上传视频中 %s（已用 %s）", pct, time.Since(start).Round(time.Second))
-		}
-		j.Report(step)
 		if err := sleep(ctx, 2*time.Second); err != nil {
+			return false, err
+		}
+	}
+}
+
+// dayuMini moves an upright video, uploaded on the video form, to the mini
+// video form (小视频, dashboard/minivideo/write), which Dayu requires for
+// it: once Dayu has processed the video, 发表 asks to 确定跳转 there
+// instead of publishing, and the video comes along. The mini video form
+// has a title (as long as the video form's) but no description, and needs
+// a wide cover besides the upright one, both cropped from the material's
+// cover.
+func dayuMini(ctx context.Context, page *rod.Page, j Job) error {
+	m := j.Material
+	start := time.Now()
+	for deadline := time.Now().Add(20 * time.Minute); ; {
+		if info, err := page.Info(); err == nil && strings.Contains(info.URL, "minivideo/write") {
+			break
+		}
+		if time.Now().After(deadline) {
+			return errors.New("竖版视频要转到小视频发布，但大鱼号 20 分钟还没处理完视频")
+		}
+		j.Report(fmt.Sprintf("竖版视频，等大鱼号处理完后转到小视频发布（已用 %s）", time.Since(start).Round(time.Second)))
+		res, err := page.Timeout(evalTimeout).Eval(`() => /小视频】发布/.test(document.body.innerText)`)
+		if err == nil && res.Value.Bool() {
+			// 发表 and 确定跳转 listen for mousedown.
+			if mouseClick(ctx, page, ".widgets-pop button", "^确定跳转$", 0) != nil {
+				mouseClick(ctx, page, "button.w-btn_primary", "^发表$", 0)
+			}
+		}
+		if err := sleep(ctx, 3*time.Second); err != nil {
 			return err
 		}
 	}
+
+	j.Report("填写小视频标题")
+	title, err := waitElement(ctx, page, ".w-form-field-content-editable", "minivideo/write")
+	if err != nil {
+		return err
+	}
+	dismissGuides(page)
+	if err := fill(page, title, fitTitle(m.Title, dayuVideoLimits.Title)); err != nil {
+		return err
+	}
+	j.Report("选择分类")
+	if err := dayuCategoryPick(ctx, page, dayuCategory); err != nil {
+		return err
+	}
+	if len(m.Tags) > 0 {
+		j.Report("填写标签")
+		if err := dayuTags(ctx, page, ".minivideo-tags", m.Tags); err != nil {
+			return err
+		}
+	}
+	if err := dayuStatement(page, m.Statement); err != nil {
+		return err
+	}
+	note, err := setCover(ctx, page, j, dayuMiniCover)
+	if err != nil {
+		return err
+	}
+	if j.Mode == store.ModeReview {
+		j.Report(strings.Replace(reviewNote, "发布", "发表", 1) + "（竖版视频，已转到小视频发布）" + note)
+		return nil
+	}
+	return dayuSubmit(ctx, page, j, note)
+}
+
+// dayuMiniCover sets the mini video's covers: the upright one, and the
+// wide one it requires, both cropped from the picture at path.
+func dayuMiniCover(ctx context.Context, page *rod.Page, path string) error {
+	if err := dayuCrop(ctx, page, `input[type="file"]:has(+ .minivideo-cover)`, `.minivideo-cover img`, path); err != nil {
+		return err
+	}
+	const wide = `.minivideo_box-form_horizontal`
+	return dayuCrop(ctx, page, wide+` input[type="file"]`, wide+` .minivideo_box-form-coverImg img`, path)
 }
 
 // dayuVideoCover sets the video's cover (16:9, cropped from the picture)

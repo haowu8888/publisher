@@ -226,23 +226,26 @@ func fresh(p string, quiet time.Duration, r rules) bool {
 // newFiles lists the files in dir, not its subfolders, to add on syncing,
 // but for those changed within quiet, in the order of the settings' rules.
 // Text files are left out: beside videos they are captions. So are
-// Markdown files that go with a video, as its "x.来源.md".
+// Markdown files that go with a video, as its "x.来源.md", and in a folder
+// of videos any "x.y.md": its video may not be made yet.
 func (l *Library) newFiles(dir string, quiet time.Duration) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("读取同步文件夹失败：%w", err)
 	}
 	r := importRules(l.store.Settings().Import)
+	extOf := func(name string) string { return strings.ToLower(strings.TrimPrefix(filepath.Ext(name), ".")) }
+	hasVideos := slices.ContainsFunc(entries, func(e os.DirEntry) bool { return slices.Contains(videoExts, extOf(e.Name())) })
 	var videos, articles []string
 	created := map[string]time.Time{}
 	for _, e := range entries {
-		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(e.Name()), "."))
+		ext := extOf(e.Name())
 		p := filepath.Join(dir, e.Name())
 		if !e.Type().IsRegular() || l.store.Imported(p) || (quiet > 0 && fresh(p, quiet, r)) {
 			continue
 		}
 		isVideo := slices.Contains(videoExts, ext)
-		if !isVideo && (ext != "md" && ext != "markdown" || r.isCaption(p)) {
+		if !isVideo && (ext != "md" && ext != "markdown" || r.isCaption(p) || hasVideos && isNote(e.Name())) {
 			continue
 		}
 		if info, err := e.Info(); err == nil {
@@ -269,6 +272,13 @@ func (l *Library) newFiles(dir string, quiet time.Duration) ([]string, error) {
 	order(videos, r.VideoOrder)
 	order(articles, r.ArticleOrder)
 	return append(videos, articles...), nil
+}
+
+// isNote reports whether a Markdown file is named as notes on another
+// file, as "x.来源.md".
+func isNote(name string) bool {
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	return filepath.Ext(stem) != ""
 }
 
 // Update saves edits to a material's title, description, tags or body.

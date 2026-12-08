@@ -213,7 +213,9 @@ func (q *Queue) run(t store.Task) (keep bool) {
 			t.Status, t.Step = store.StatusCanceled, "已取消"
 		case handed:
 			t.Status, t.Step = store.StatusReview, handOver.Step
-		case errors.Is(err, context.DeadlineExceeded):
+		// A page's own timeouts are DeadlineExceeded too: only the task's
+		// is the hour.
+		case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
 			t.Status, t.Error = store.StatusFailed, "超过一小时未完成，已停止；请在浏览器中查看页面"
 		case browserGone(err):
 			t.Status, t.Error = store.StatusFailed, fmt.Sprintf("浏览器在「%s」时被关闭或崩溃，任务中断，请重试", t.Step)
