@@ -15,6 +15,8 @@ const state = {
   selected: "" as string,
   // Which kind of material the library lists.
   kind: "video" as "video" | "article",
+  // What the library's search box holds.
+  query: "",
   // Platforms ticked per material, kept while switching between them.
   picks: {} as Record<string, string[]>,
   mode: "auto" as "review" | "auto",
@@ -201,9 +203,20 @@ function showFolders() {
 // newest first.
 const shownMaterials = () => state.materials.filter((m) => m.kind === state.kind).reverse();
 
+// matches reports whether a material holds every word of the search, in
+// its title, description, tags, text or file name, ignoring case.
+function matches(m: Material, query: string) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const file = (m.videoPath || m.articlePath || "").split(/[\\/]/).pop() ?? "";
+  const text = [m.title, m.description, ...(m.tags ?? []), m.body ?? "", file].join("\n").toLowerCase();
+  return words.every((w) => text.includes(w));
+}
+
 function renderLibrary() {
   const list = shownMaterials();
-  const sel = list.find((m) => m.id === state.selected) ?? list[0];
+  // The selected material stays open while the search hides it.
+  const sel = list.find((m) => m.id === state.selected) ?? list.find((m) => matches(m, state.query)) ?? list[0];
   state.selected = sel?.id ?? "";
   const isVideo = state.kind === "video";
   const count = (k: string) => state.materials.filter((m) => m.kind === k).length;
@@ -231,6 +244,7 @@ function renderLibrary() {
                 <button class="${isVideo ? "active" : ""}" data-act="kind" data-kind="video">视频 <small>${count("video")}</small></button>
                 <button class="${isVideo ? "" : "active"}" data-act="kind" data-kind="article">文章 <small>${count("article")}</small></button>
               </div>
+              ${list.length ? `<div class="mat-search"><input type="search" id="mat-search" placeholder="搜索标题、简介、标签、正文、文件名" value="${esc(state.query)}"></div>` : ""}
               <div class="mat-list" data-kind="${state.kind}">${
                 list.length
                   ? materialItems(list)
@@ -260,13 +274,17 @@ const published = (m: Material) => {
   return Object.keys(done).length > 0 && state.tasks.every((t) => t.materialId !== m.id || (t.platform in done && !busy(t)));
 };
 
-// materialItems draws the library's list. Only materials not yet published
-// anywhere move, the ones the schedule may still publish, and only among
-// themselves: the published ones have all their order buttons off.
+// materialItems draws the library's list, those of it the search matches.
+// Only materials not yet published anywhere move, the ones the schedule may
+// still publish, and only among themselves: the published ones have all
+// their order buttons off. The neighbours they move past are counted in the
+// whole list, hidden by the search or not.
 function materialItems(list: Material[]) {
   const sent = (m: Material) => Object.keys(m.published ?? {}).length > 0;
   const movable = list.filter((m) => !sent(m));
-  return list
+  const shown = list.filter((m) => matches(m, state.query));
+  if (list.length && !shown.length) return `<div class="empty"><span>没有匹配「${esc(state.query.trim())}」的素材</span></div>`;
+  return shown
     .map((m) => {
       const i = sent(m) ? -1 : movable.indexOf(m);
       return i < 0 ? materialItem(m) : materialItem(m, movable[i - 1]?.id, movable[i + 1]?.id, movable[0]?.id);
@@ -1323,6 +1341,13 @@ async function saveSettings(change: (s: SettingsInfo) => void) {
 // and save once let go.
 view.addEventListener("input", (e) => {
   const el = e.target as HTMLInputElement;
+  // Searching redraws the list alone, which leaves unsaved edits be.
+  if (el.id === "mat-search") {
+    state.query = el.value;
+    const list = document.querySelector(".mat-list");
+    if (list) list.innerHTML = materialItems(shownMaterials());
+    return;
+  }
   const key = el.dataset.ui;
   if (!key || !state.settings) return;
   const info = structuredClone(state.settings);

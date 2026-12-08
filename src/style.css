@@ -55,7 +55,7 @@ button.danger:hover:not(:disabled) { border-color: var(--bad); }
 button.danger-fill { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; }
 button.danger-fill:hover:not(:disabled) { filter: brightness(1.08); box-shadow: 0 2px 10px color-mix(in srgb, var(--bad) 35%, transparent); }
 
-input[type="text"], textarea, select {
+input[type="text"], input[type="search"], textarea, select {
   width: 100%;
   border: 1px solid var(--line);
   background: var(--panel);
@@ -63,8 +63,8 @@ input[type="text"], textarea, select {
   padding: 8px 10px;
   outline: none;
 }
-input[type="text"], textarea, select, input.num { transition: border-color 0.15s, box-shadow 0.15s; }
-input[type="text"]:focus, textarea:focus, select:focus, input.num:focus {
+input[type="text"], input[type="search"], textarea, select, input.num { transition: border-color 0.15s, box-shadow 0.15s; }
+input[type="text"]:focus, input[type="search"]:focus, textarea:focus, select:focus, input.num:focus {
   border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); outline: none;
 }
 select {
@@ -140,6 +140,8 @@ button.ghost.on { color: var(--accent); }
 .kind-tabs small { font-weight: 400; color: var(--muted); }
 .kind-tabs.inline { padding: 0; margin-left: auto; }
 .kind-tabs.inline button { flex: none; padding: 4px 14px; }
+.mat-search { padding: 8px 10px 0; }
+.mat-search input { padding: 6px 10px; }
 .mat-list { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
 .mat-list .empty { padding: 40px 10px; }
 .mat-item {

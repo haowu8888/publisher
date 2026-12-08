@@ -27,9 +27,13 @@ func publishQie(ctx context.Context, b *browser.Browser, j Job) error {
 	return qieVideo(ctx, b, j)
 }
 
-// qieTitle is the title box, shown on the video form once the file is
-// chosen, with the file's name in it.
+// qieTitle is the article's title box.
 const qieTitle = `.omui-articletitle__input1 [contenteditable="true"]`
+
+// qieVideoTitle is the video's title box, a plain input since December
+// 2026, shown on the form once the file is chosen, with the file's name in
+// it.
+const qieVideoTitle = `#-title input.omui-input__inner`
 
 // qieTitleMin is the fewest characters Qie takes in a title.
 const qieTitleMin = 5
@@ -42,26 +46,36 @@ var qieStatements = map[string]string{
 	"含虚构演绎内容": "虚构演绎，仅供娱乐",
 }
 
+// qieVideoStatements are the video form's: it has AI among them, with no
+// AI 生成声明 of its own.
+var qieVideoStatements = map[string]string{
+	"内容无需标注":  "无需标注",
+	"含虚构演绎内容": "虚构演绎，仅供娱乐",
+	"含AI生成内容": "含AI生成内容",
+}
+
 // qieAI is the material statement that its pictures or video are made by
 // AI.
 const qieAI = "含AI生成内容"
 
 // qieVideo uploads a video. Its form shows once the file is chosen, and
-// is filled while the video uploads.
+// is filled while the video uploads. Since December 2026 the form takes
+// several videos (继续添加): giving the file again would add a second one.
+// It has no tags, and its 自主声明 are inline choices that include AI.
 func qieVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	m := j.Material
 	page, err := openForm(ctx, b, "https://om.qq.com/main/creation/video", j)
 	if err != nil {
 		return err
 	}
-	if err := startUpload(ctx, page, `input[type="file"]`, "creation/video", m.VideoPath, qieTitle); err != nil {
+	if err := startUpload(ctx, page, `input[type="file"]`, "creation/video", m.VideoPath, qieVideoTitle); err != nil {
 		return err
 	}
 	if err := qieQuota(page); err != nil {
 		return err
 	}
 	dismissGuides(page)
-	if err := qieFillTitle(ctx, page, m.Title); err != nil {
+	if err := qieFillTitle(ctx, page, qieVideoTitle, m.Title); err != nil {
 		return err
 	}
 	if m.Description != "" {
@@ -74,10 +88,7 @@ func qieVideo(ctx context.Context, b *browser.Browser, j Job) error {
 			return err
 		}
 	}
-	if err := qieTags(ctx, page, j); err != nil {
-		return err
-	}
-	if err := qieStatement(ctx, page, m.Statement); err != nil {
+	if err := qieVideoStatement(ctx, page, m.Statement); err != nil {
 		return err
 	}
 	if err := qieUploaded(ctx, page, j); err != nil {
@@ -85,9 +96,6 @@ func qieVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	}
 	note, err := setCover(ctx, page, j, qieVideoCover)
 	if err != nil {
-		return err
-	}
-	if err := qieAIMark(ctx, page, m.Statement == qieAI); err != nil {
 		return err
 	}
 	if j.Mode == store.ModeReview {
@@ -102,8 +110,8 @@ func qieVideo(ctx context.Context, b *browser.Browser, j Job) error {
 // had, 300 ms after typing stops, and after 撤销 it still has the autosaved
 // title while the form's is empty: the same article again would leave the
 // form without a title (请输入5至64个字的标题). So it is emptied first.
-func qieFillTitle(ctx context.Context, page *rod.Page, title string) error {
-	el, err := find(page, qieTitle, 10*time.Second)
+func qieFillTitle(ctx context.Context, page *rod.Page, sel, title string) error {
+	el, err := find(page, sel, 10*time.Second)
 	if err != nil {
 		return errors.New("未找到标题输入框")
 	}
@@ -119,7 +127,7 @@ func qieFillTitle(ctx context.Context, page *rod.Page, title string) error {
 	if err := sleep(ctx, 600*time.Millisecond); err != nil {
 		return err
 	}
-	if res, err := el.Eval(`() => this.textContent.trim()`); err != nil || res.Value.Str() == "" {
+	if res, err := el.Eval(`() => ("value" in this ? this.value : this.textContent).trim()`); err != nil || res.Value.Str() == "" {
 		return errors.New("标题没填上")
 	}
 	return nil
@@ -214,6 +222,35 @@ func qieStatement(ctx context.Context, page *rod.Page, statement string) error {
 	return nil
 }
 
+// qieVideoStatement picks the material's statement among the video
+// form's inline 自主声明 choices. A material without one gets 无需标注.
+func qieVideoStatement(ctx context.Context, page *rod.Page, statement string) error {
+	if statement == "" {
+		statement = "内容无需标注"
+	}
+	s, ok := qieVideoStatements[statement]
+	if !ok {
+		return nil
+	}
+	res, err := page.Timeout(evalTimeout).Eval(`async (s) => {
+		const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+		const radio = () => [...document.querySelectorAll('#-selfDeclaration [role="radio"]')].find((r) => r.textContent.trim() === s);
+		for (let i = 0; i < 20 && !radio(); i++) await wait(250);
+		const r = radio();
+		if (!r) return "自主声明里没有「" + s + "」";
+		if (r.getAttribute("aria-checked") !== "true") r.click();
+		await wait(500);
+		return radio().getAttribute("aria-checked") === "true" ? "" : "自主声明「" + s + "」没选上";
+	}`, s)
+	if err != nil {
+		return err
+	}
+	if msg := res.Value.Str(); msg != "" {
+		return errors.New(msg)
+	}
+	return nil
+}
+
 // qieAIMark answers the AI 生成声明, which the form asks for once it has
 // the video or the pictures: each of them shows in the dialog, to be ticked
 // when made by AI, and an untouched dialog declares none.
@@ -255,28 +292,30 @@ func qieAIMark(ctx context.Context, page *rod.Page, ai bool) error {
 // qieUploading reads a video upload's progress, as "45%".
 var qieUploading = regexp.MustCompile(`(\d{1,3}(?:\.\d+)?%)`)
 
-// qieUploaded waits until the video is uploaded: the form then says 视频添加
-// 成功 above its title.
+// qieUploaded waits until the video is uploaded: the form then says 上传成功
+// by the file (视频添加成功 above the title before December 2026), with the
+// progress there meanwhile.
 func qieUploaded(ctx context.Context, page *rod.Page, j Job) error {
 	start := time.Now()
 	var watch uploadWatch
 	for {
 		res, err := page.Timeout(evalTimeout).Eval(`() => {
-			const box = document.querySelector("#-title")?.parentElement?.parentElement;
-			return { text: document.body.innerText, box: box ? box.innerText.slice(0, 300) : "" };
+			const text = document.body.innerText;
+			const at = text.indexOf("视频文件");
+			return { text, box: at < 0 ? "" : text.slice(at, at + 300) };
 		}`)
 		if err != nil {
 			return fmt.Errorf("页面无响应: %w", err)
 		}
-		text := res.Value.Get("text").Str()
+		text, box := res.Value.Get("text").Str(), res.Value.Get("box").Str()
 		if err := watch.check(page, text); err != nil {
 			return err
 		}
-		if strings.Contains(text, "视频添加成功") {
+		if strings.Contains(text, "视频添加成功") || strings.Contains(box, "上传成功") {
 			return nil
 		}
 		step := fmt.Sprintf("上传视频中（已用 %s）", time.Since(start).Round(time.Second))
-		if pct := qieUploading.FindString(res.Value.Get("box").Str()); pct != "" {
+		if pct := qieUploading.FindString(box); pct != "" {
 			step = fmt.Sprintf("上传视频中 %s（已用 %s）", pct, time.Since(start).Round(time.Second))
 		}
 		j.Report(step)
@@ -287,16 +326,28 @@ func qieUploaded(ctx context.Context, page *rod.Page, j Job) error {
 }
 
 // qieVideoCover sets the video's cover, cropped from the picture: the
-// cover box → 本地上传 → 下一步 → 完成 in the crop dialog. An upright video
-// takes it as its 3:4 and 9:16 covers, a wide one as its 16:9.
+// cover box → 本地上传 → 下一步 → 完成 in the crop dialog. A wide video has
+// one box, 16:9; an upright one has 3:4 and 9:16, each set on its own
+// since December 2026 (one crop set both before).
 func qieVideoCover(ctx context.Context, page *rod.Page, path string) error {
-	if err := qieCover(ctx, page, `#-poster .omui-thumb, #-poster [class*=commonThumb]`, `#-poster img.omui-thumb__img`, path, "下一步"); err != nil {
+	res, err := page.Timeout(evalTimeout).Eval(`() => document.querySelectorAll("#-poster .omui-thumb").length`)
+	if err != nil {
 		return err
 	}
-	if err := clickUntilGone(ctx, page, `.omui-dialog button`, `^完成$`, 2*time.Second, time.Minute); err != nil {
-		return fmt.Errorf("封面裁剪框%w", err)
+	boxes := max(res.Value.Int(), 1)
+	for i := 1; i <= boxes; i++ {
+		box := fmt.Sprintf(`#-poster .omui-thumb:nth-child(%d)`, i)
+		if err := qieCover(ctx, page, box, `#-poster img.omui-thumb__img`, path, "下一步"); err != nil {
+			return err
+		}
+		if err := clickUntilGone(ctx, page, `.omui-dialog button`, `^完成$`, 2*time.Second, time.Minute); err != nil {
+			return fmt.Errorf("封面裁剪框%w", err)
+		}
+		if err := qieCoverShown(ctx, page, `#-poster img.omui-thumb__img`); err != nil {
+			return err
+		}
 	}
-	return qieCoverShown(ctx, page, `#-poster img.omui-thumb__img`)
+	return nil
 }
 
 // qieCover opens the cover dialog with the element box, uploads the
@@ -446,7 +497,7 @@ func qieArticle(ctx context.Context, b *browser.Browser, j Job) error {
 		return err
 	}
 	dismissGuides(page)
-	if err := qieFillTitle(ctx, page, m.Title); err != nil {
+	if err := qieFillTitle(ctx, page, qieTitle, m.Title); err != nil {
 		return err
 	}
 	content, err := inlineImages(spreadImages(markdownHTML(articleBody(m)), bodyImages(m)), articleDirs(m)...)
