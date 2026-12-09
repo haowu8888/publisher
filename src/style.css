@@ -280,6 +280,20 @@ td.actions { white-space: nowrap; text-align: right; }
 @keyframes ask-in { from { opacity: 0; transform: translateY(8px) scale(0.97); } }
 @keyframes fade-in { from { opacity: 0; } }
 
+/* Data */
+.stat-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 8px; }
+.stat-card { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat-name { font-weight: 600; }
+.stat-num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stat-num small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.stat-delta { font-size: 12px; font-variant-numeric: tabular-nums; }
+.stat-delta.up { color: var(--ok); }
+.stat-run { font-size: 12px; margin-top: 4px; }
+.data-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.data-bar .kind-tabs.inline { margin-left: 0; margin-right: auto; }
+.stats-table td.num, .stats-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stats-table td.nowrap { white-space: nowrap; }
+
 /* Schedule */
 .switch { display: flex; gap: 8px; align-items: center; font-weight: 600; cursor: pointer; }
 .switch input, .num { accent-color: var(--accent); }

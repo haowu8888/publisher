@@ -1,11 +1,12 @@
-// The page shows five views: the library of materials with a publish
-// form, the platform accounts, the publish tasks, the schedule, and the settings. State lives here and
+// The page shows six views: the library of materials with a publish
+// form, the platform accounts, the publish tasks, the schedule, the
+// platforms' stats, and the settings. State lives here and
 // each view re-renders from it; Go pushes task and account changes as events.
 import { onFileDrop } from "mygo-runtime";
-import { Accounts, Library, Publisher, Scheduler, Settings, Updates, events } from "./mygo";
-import type { AccountInfo, FolderInfo, Material, PendingMaterial, ScheduleInfo, SettingsInfo, SyncInfo, Task, UpdateState } from "./mygo";
+import { Accounts, Data, Library, Publisher, Scheduler, Settings, Updates, events } from "./mygo";
+import type { AccountInfo, FolderInfo, Material, PendingMaterial, ScheduleInfo, SettingsInfo, StatsInfo, SyncInfo, Task, UpdateState, Work } from "./mygo";
 
-type View = "library" | "accounts" | "tasks" | "schedule" | "settings";
+type View = "library" | "accounts" | "tasks" | "schedule" | "data" | "settings";
 
 const state = {
   view: "library" as View,
@@ -30,6 +31,9 @@ const state = {
   showFolders: false,
   settings: null as SettingsInfo | null,
   update: null as UpdateState | null,
+  stats: null as StatsInfo | null,
+  // How the 数据 page orders its works: by publish time or by views.
+  statsSort: "time" as "time" | "views",
 };
 
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
@@ -126,6 +130,7 @@ function setView(v: View) {
   view.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "ease-out" });
   // The pending list snapshots titles and platforms; edits since then would show stale.
   if (v === "schedule") refreshSchedule();
+  if (v === "data") refreshStats();
   // New files may have landed in the sync folders.
   if (v === "library") refreshFolders();
 }
@@ -146,6 +151,7 @@ function render() {
   else if (state.view === "accounts") renderAccounts();
   else if (state.view === "schedule") renderSchedule();
   else if (state.view === "settings") renderSettings();
+  else if (state.view === "data") renderData();
   else renderTasks();
   renderedView = state.view;
   const again = view.querySelector<HTMLElement>(".view-body");
@@ -1073,6 +1079,140 @@ events.scheduleRan.on(async (sc) => {
   refreshSchedule();
 });
 
+// ---- Data ----
+
+// count shows a count the way the platforms do: 1.2万 past ten thousand.
+const count = (n: number) => (n >= 10000 ? `${(n / 10000).toFixed(n >= 100000 ? 0 : 1)}万` : String(n));
+
+async function refreshStats() {
+  state.stats = await Data.info();
+  if (state.view === "data") render();
+  renderStatsBadge();
+}
+
+function renderStatsBadge() {
+  $("#stats-badge").hidden = !state.stats?.running;
+}
+
+// StatRow is one material's works on the platforms, or one work published
+// outside the app.
+type StatRow = { key: string; title: string; kind: string; at: string; matched: boolean; works: Record<string, Work> };
+
+function statRows(info: StatsInfo): StatRow[] {
+  const rows = new Map<string, StatRow>();
+  for (const w of info.works) {
+    const key = w.materialId || `${w.platform}/${w.id}`;
+    let row = rows.get(key);
+    if (!row) {
+      const m = w.materialId ? info.titles[w.materialId] : undefined;
+      row = { key, title: m?.title ?? w.title, kind: m?.kind ?? w.kind, at: w.publishedAt, matched: !!m, works: {} };
+      rows.set(key, row);
+    }
+    if (w.publishedAt < row.at) row.at = w.publishedAt;
+    row.works[w.platform] ??= w;
+  }
+  return [...rows.values()];
+}
+
+const views = (r: StatRow) => Object.values(r.works).reduce((n, w) => n + w.metrics.views, 0);
+// firstDay sums the views a day after publishing, of the works read then.
+const firstDay = (r: StatRow) => {
+  const marks = Object.values(r.works).flatMap((w) => (w.marks?.["1d"] ? [w.marks["1d"].views] : []));
+  return marks.length ? marks.reduce((a, b) => a + b, 0) : undefined;
+};
+
+function workCell(w?: Work) {
+  if (!w) return `<td class="num muted">—</td>`;
+  const m = w.metrics;
+  const tip = [`播放 ${m.views}`, `点赞 ${m.likes}`, `评论 ${m.comments}`, `分享 ${m.shares}`, `收藏 ${m.favorites}`];
+  for (const [k, label] of [["1d", "首日"], ["3d", "3 天"], ["7d", "7 天"], ["30d", "30 天"]]) {
+    const v = w.marks?.[k];
+    if (v) tip.push(`${label}播放 ${v.views}`);
+  }
+  tip.push(`读取于 ${timeText(w.checkedAt)}`);
+  return `<td class="num" title="${esc(tip.join("\n"))}">${count(m.views)}${m.likes ? `<small class="muted"> ♥${count(m.likes)}</small>` : ""}</td>`;
+}
+
+function platformCard(p: StatsInfo["platforms"][number]) {
+  const f = p.followers;
+  const now = f.at(-1);
+  // The change since the count about a week before the latest.
+  const weekAgo = now && [...f].reverse().find((d) => Date.parse(now.date) - Date.parse(d.date) >= 7 * 864e5);
+  const base = weekAgo ?? f[0];
+  const delta = now && base && base !== now ? now.count - base.count : undefined;
+  const run = p.run;
+  const status = !run.at || new Date(run.at).getFullYear() < 2000
+    ? `<span class="muted">还没读取</span>`
+    : run.error
+      ? `<span class="pill bad" title="${esc(run.error)}">读取失败</span> <small class="muted">${esc(whenText(run.at))}</small>`
+      : `<small class="muted">${esc(whenText(run.at))} · ${run.works} 条</small>`;
+  return `<div class="stat-card">
+    <div class="stat-name">${esc(p.name)}</div>
+    <div class="stat-num">${now ? count(now.count) : "—"}<small> 粉丝</small></div>
+    <div class="stat-delta ${delta && delta > 0 ? "up" : ""}">${delta === undefined ? "&nbsp;" : `${delta >= 0 ? "+" : ""}${delta} <small class="muted">${weekAgo ? "近 7 天" : `自 ${base!.date.slice(5)}`}</small>`}</div>
+    <div class="stat-run">${status}</div>
+  </div>`;
+}
+
+function renderData() {
+  const info = state.stats;
+  const kind = state.kind;
+  const head = `<div class="view-head"><h2>数据</h2>
+      <span class="muted"><small>${
+        info?.running ? `正在读取${info.platform ? `：${esc(info.platform)}` : ""}…` : info && new Date(info.lastRun).getFullYear() > 2000 ? `上次读取 ${esc(whenText(info.lastRun))}` : ""
+      }</small></span>
+      <button data-act="collect" ${info?.running ? "disabled" : ""} title="打开自动化浏览器，逐个读取各平台的作品数据和粉丝数，约一两分钟">立即读取</button></div>`;
+  if (!info) return void (view.innerHTML = head);
+  const cols = info.platforms.filter((p) => state.accounts.find((a) => a.id === p.id)?.kinds.includes(kind));
+  const rows = statRows(info)
+    .filter((r) => r.kind === kind)
+    .sort((a, b) => (state.statsSort === "views" ? views(b) - views(a) : b.at.localeCompare(a.at)));
+  const n = (k: string) => statRows(info).filter((r) => r.kind === k).length;
+  const tab = (k: string, label: string) =>
+    `<button class="${kind === k ? "active" : ""}" data-act="kind" data-kind="${k}">${label} <small>${n(k)}</small></button>`;
+  const sortBtn = (s: string, label: string) => `<button class="${state.statsSort === s ? "active" : ""}" data-stats-sort="${s}">${label}</button>`;
+  view.innerHTML = `${head}
+    <div class="view-body">
+      <div class="section">
+        <div class="stat-cards">${info.platforms.map(platformCard).join("")}</div>
+        ${info.auto ? "" : `<div class="muted"><small>自动读取已在设置里关闭，只在点「立即读取」时读。</small></div>`}
+      </div>
+      <div class="section">
+        <div class="data-bar">
+          <div class="kind-tabs inline">${tab("video", "视频")}${tab("article", "文章")}</div>
+          <div class="segmented">${sortBtn("time", "按发布时间")}${sortBtn("views", "按总播放")}</div>
+        </div>
+        ${
+          rows.length === 0
+            ? `<div class="empty"><strong>还没有${kind === "video" ? "视频" : "文章"}数据</strong><span>定时发布跑完后会自动读取，也可以点右上角「立即读取」</span></div>`
+            : `<table class="stats-table"><thead><tr><th>作品</th><th>发布</th><th class="num">总播放</th><th class="num" title="发布一天后各平台的播放合计（只算那时读到过的）">首日</th>${cols
+                .map((p) => `<th class="num">${esc(p.name)}</th>`)
+                .join("")}</tr></thead><tbody>${rows
+                .map(
+                  (r) => `<tr><td>${esc(r.title)}${r.matched ? "" : `<div class="muted"><small>不在素材库</small></div>`}</td>
+                  <td class="muted nowrap"><small>${esc(whenText(r.at))}</small></td>
+                  <td class="num"><strong>${count(views(r))}</strong></td>
+                  <td class="num">${firstDay(r) === undefined ? `<span class="muted">—</span>` : count(firstDay(r)!)}</td>
+                  ${cols.map((p) => workCell(r.works[p.id])).join("")}</tr>`,
+                )
+                .join("")}</tbody></table>`
+        }
+        <div class="muted"><small>数字是播放（文章是阅读），鼠标移到格子上看点赞、评论、分享、收藏和各时间点的播放。列出近 60 天发布的作品。</small></div>
+      </div>
+    </div>`;
+}
+
+events.statsUpdated.on((info) => {
+  const was = state.stats?.running;
+  state.stats = info;
+  if (was && !info.running) {
+    const failed = info.platforms.filter((p) => p.run.error);
+    toast(failed.length ? `数据读取完成，${failed.map((p) => p.name).join("、")}失败` : "数据读取完成", failed.length > 0);
+  }
+  if (state.view === "data") render();
+  renderStatsBadge();
+});
+
 // ---- Settings ----
 
 const accents: [string, string][] = [
@@ -1285,6 +1425,10 @@ function renderSettings() {
         ${check("updateCheck", !st.noUpdateCheck, "自动检查更新", "启动一分钟后和之后每六小时看一次网盘（Flow 每次构建都会传上去），有新版本时侧栏「设置」上显示「新」")}
       </div>
       <div class="section">
+        <h3>作品数据</h3>
+        ${check("stats", !st.noStats, "自动读取作品数据", "定时发布的任务跑完后（最多每三小时一次）顺便读取各平台的播放、点赞和粉丝数；一天都没读过时自己打开浏览器读一次。在「数据」页查看")}
+      </div>
+      <div class="section">
         <h3>数据</h3>
         <div class="setting">
           <span class="label"><strong>数据目录</strong><small class="path">${esc(info.dataDir)}</small></span>
@@ -1386,6 +1530,7 @@ view.addEventListener("change", (e) => {
     else if (id === "quote") s.settings.quote = cb.value.trim();
     else if (id === "autoSync") s.settings.autoSync = cb.checked;
     else if (id === "updateCheck") s.settings.noUpdateCheck = !cb.checked;
+    else if (id === "stats") s.settings.noStats = !cb.checked;
   });
 });
 
@@ -1415,6 +1560,10 @@ view.addEventListener("click", async (e) => {
   if (d.corner !== undefined) return saveUI({ corner: d.corner });
   if (d.imp !== undefined && d.v !== undefined) return saveImport({ [d.imp]: d.v });
   if (d.zoom !== undefined) return saveUI({ zoom: d.zoom === "100" ? 0 : Number(d.zoom) });
+  if (d.statsSort) {
+    state.statsSort = d.statsSort as "time" | "views";
+    return render();
+  }
   if (d.login) return login(d.login);
   if (d.check) {
     const a = await check(d.check);
@@ -1473,6 +1622,9 @@ view.addEventListener("click", async (e) => {
 
   const sel = state.materials.find((m) => m.id === state.selected);
   switch (d.act) {
+    case "collect":
+      if (await attempt(async () => (await Data.collect(), true))) toast("开始读取各平台数据，浏览器会打开一会儿");
+      return;
     case "kind":
       state.kind = d.kind as "video" | "article";
       // Re-rendering the whole schedule view would drop unsaved edits.

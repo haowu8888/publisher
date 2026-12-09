@@ -37,7 +37,15 @@ type Queue struct {
 	mu      sync.Mutex
 	running string
 	cancel  context.CancelFunc
+	// afterRun runs once a round of tasks is done, before the browser
+	// that round opened is closed.
+	afterRun func()
 }
+
+// AfterRun has fn run after each round of tasks, while the browser they
+// used is still open, as to read the platforms' stats without opening it
+// again. Call it before tasks run.
+func (q *Queue) AfterRun(fn func()) { q.afterRun = fn }
 
 // New returns a queue that reports every task change to onUpdate, and a
 // platform whose task found its login gone to onLoggedOut. A failed task's
@@ -159,6 +167,9 @@ func (q *Queue) loop() {
 			}
 			// The task's pages may have renewed the session cookies.
 			platforms.KeepSessions(q.browser)
+		}
+		if ran && q.afterRun != nil {
+			q.afterRun()
 		}
 		if opened && ran && !keep && !q.store.Settings().KeepBrowser {
 			q.browser.Close()

@@ -165,6 +165,9 @@ type Settings struct {
 	AutoSync bool `json:"autoSync,omitempty"`
 	// NoUpdateCheck stops the app looking for a newer build by itself.
 	NoUpdateCheck bool `json:"noUpdateCheck,omitempty"`
+	// NoStats stops the app reading the platforms' stats by itself, after
+	// the schedule's tasks and once a day.
+	NoStats bool `json:"noStats,omitempty"`
 	// Import is how imported and synced files become materials.
 	Import Import `json:"import"`
 	// UI is the look: colors, style, background.

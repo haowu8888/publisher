@@ -1,0 +1,244 @@
+// Package stats keeps what the platforms report about the published works:
+// views, likes and the like per work, and each account's followers by day,
+// as a JSON file beside the app's data.json. The platforms' creator centers
+// are read by package platforms; matching their works to the library's
+// materials is left to the caller.
+package stats
+
+import (
+	"encoding/json"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+)
+
+// Metrics are a work's counts at one time. A platform that shows no such
+// count leaves it zero.
+type Metrics struct {
+	Views     int64 `json:"views"`
+	Likes     int64 `json:"likes"`
+	Comments  int64 `json:"comments"`
+	Shares    int64 `json:"shares"`
+	Favorites int64 `json:"favorites"`
+}
+
+// Work is one published video or post on a platform.
+type Work struct {
+	Platform string `json:"platform"`
+	// ID is the platform's own id of the work.
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// Text is the work's description, kept only for matching it to a
+	// material.
+	Text string `json:"-"`
+	// Kind is "video" or "article", as the library's materials.
+	Kind        string    `json:"kind"`
+	URL         string    `json:"url,omitempty"`
+	PublishedAt time.Time `json:"publishedAt"`
+	// MaterialID is the library material the work was published from,
+	// once matched.
+	MaterialID string `json:"materialId,omitempty"`
+	// Metrics are the latest counts, read at CheckedAt.
+	Metrics   Metrics   `json:"metrics"`
+	CheckedAt time.Time `json:"checkedAt"`
+	// Marks are the counts at set ages after publishing, by Mark name, so
+	// works published at different times compare alike.
+	Marks map[string]Metrics `json:"marks,omitempty"`
+}
+
+// Key identifies w among all platforms' works.
+func (w *Work) Key() string { return w.Platform + "/" + w.ID }
+
+// Mark is an age after publishing at which a work's counts are kept. A
+// read within Grace after the age stands for it; a work first read later
+// than that, as one published before the app kept stats, has no count for
+// the age.
+type Mark struct {
+	Name  string
+	Age   time.Duration
+	Grace time.Duration
+}
+
+const day = 24 * time.Hour
+
+// Marks are the ages a work's counts are kept at.
+var Marks = []Mark{
+	{"1d", day, day},
+	{"3d", 3 * day, day},
+	{"7d", 7 * day, 2 * day},
+	{"30d", 30 * day, 5 * day},
+}
+
+// Run is how a platform's last read went.
+type Run struct {
+	At    time.Time `json:"at"`
+	Works int       `json:"works"`
+	Error string    `json:"error,omitempty"`
+}
+
+// Data is everything the file holds.
+type Data struct {
+	Works map[string]*Work `json:"works"`
+	// Followers are each platform's follower counts by local date,
+	// "2006-01-02", the last read of the day.
+	Followers map[string]map[string]int64 `json:"followers"`
+	Runs      map[string]Run              `json:"runs"`
+	// LastRun is when stats were last read from any platform.
+	LastRun time.Time `json:"lastRun"`
+}
+
+// Store is the stats file.
+type Store struct {
+	path string
+	mu   sync.Mutex
+	d    Data
+}
+
+// Open reads the stats file at path, or starts an empty one.
+func Open(path string) (*Store, error) {
+	s := &Store{path: path}
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if err == nil {
+		if err := json.Unmarshal(data, &s.d); err != nil {
+			// Stats can be read again; the materials cannot. Keep the bad
+			// file for a look and start over.
+			os.Rename(path, path+".corrupt")
+			s.d = Data{}
+		}
+	}
+	if s.d.Works == nil {
+		s.d.Works = map[string]*Work{}
+	}
+	if s.d.Followers == nil {
+		s.d.Followers = map[string]map[string]int64{}
+	}
+	if s.d.Runs == nil {
+		s.d.Runs = map[string]Run{}
+	}
+	return s, nil
+}
+
+// Record takes in what a read of platform found at now: its works, and its
+// followers unless negative. match names the material a work not matched
+// before was published from, or "".
+func (s *Store) Record(platform string, works []Work, followers int64, now time.Time, match func(Work) string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, w := range works {
+		w.Platform = platform
+		old := s.d.Works[w.Key()]
+		if old != nil {
+			w.MaterialID, w.Marks = old.MaterialID, old.Marks
+		}
+		if w.MaterialID == "" && match != nil {
+			w.MaterialID = match(w)
+		}
+		w.CheckedAt = now
+		age := now.Sub(w.PublishedAt)
+		for _, m := range Marks {
+			if _, ok := w.Marks[m.Name]; !ok && age >= m.Age && age < m.Age+m.Grace {
+				if w.Marks == nil {
+					w.Marks = map[string]Metrics{}
+				}
+				w.Marks[m.Name] = w.Metrics
+			}
+		}
+		s.d.Works[w.Key()] = &w
+	}
+	if followers >= 0 {
+		if s.d.Followers[platform] == nil {
+			s.d.Followers[platform] = map[string]int64{}
+		}
+		s.d.Followers[platform][now.Format(time.DateOnly)] = followers
+	}
+	s.d.Runs[platform] = Run{At: now, Works: len(works)}
+	s.d.LastRun = now
+	return s.save()
+}
+
+// Failed records that reading platform failed at now.
+func (s *Store) Failed(platform string, err error, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.d.Runs[platform]
+	r.At, r.Error = now, err.Error()
+	s.d.Runs[platform] = r
+	s.d.LastRun = now
+	return s.save()
+}
+
+// Matched names the material of each work that has none yet, by match,
+// as after materials were imported or published since the works were read.
+func (s *Store) Matched(match func(Work) string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for _, w := range s.d.Works {
+		if w.MaterialID == "" {
+			if id := match(*w); id != "" {
+				w.MaterialID, changed = id, true
+			}
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return s.save()
+}
+
+// Data returns a copy of the stats.
+func (s *Store) Data() Data {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := Data{
+		Works:     make(map[string]*Work, len(s.d.Works)),
+		Followers: make(map[string]map[string]int64, len(s.d.Followers)),
+		Runs:      maps.Clone(s.d.Runs),
+		LastRun:   s.d.LastRun,
+	}
+	for k, w := range s.d.Works {
+		c := *w
+		c.Marks = maps.Clone(w.Marks)
+		d.Works[k] = &c
+	}
+	for p, f := range s.d.Followers {
+		d.Followers[p] = maps.Clone(f)
+	}
+	return d
+}
+
+// LastRun is when stats were last read.
+func (s *Store) LastRun() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.d.LastRun
+}
+
+// Sorted returns works newest first.
+func Sorted(works map[string]*Work) []*Work {
+	out := slices.Collect(maps.Values(works))
+	slices.SortFunc(out, func(a, b *Work) int { return b.PublishedAt.Compare(a.PublishedAt) })
+	return out
+}
+
+func (s *Store) save() error {
+	data, err := json.Marshal(s.d)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}

@@ -10,6 +10,7 @@ import (
 	"publisher/internal/platforms"
 	"publisher/internal/queue"
 	"publisher/internal/schedule"
+	"publisher/internal/stats"
 	"publisher/internal/store"
 
 	"github.com/egoist/mygo"
@@ -46,6 +47,17 @@ func main() {
 	mygo.Bind(library)
 	mygo.Bind(accounts)
 	mygo.Bind(&Publisher{store: s, queue: q})
+	st, err := stats.Open(filepath.Join(dir, "stats.json"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	data := &Data{store: s, stats: st, browser: b, accounts: accounts}
+	mygo.Bind(data)
+	// The schedule's tasks leave the browser open for a moment: read the
+	// stats then, rather than open it again.
+	q.AfterRun(data.afterTasks)
+	go data.rematch()
+	go data.watch()
 	go q.PruneShots()
 	q.Resume()
 	settings := &Settings{store: s, dataDir: dir}

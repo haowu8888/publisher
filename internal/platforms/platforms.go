@@ -89,6 +89,9 @@ type Platform struct {
 	Check func(m store.Material, mode store.Mode) error `json:"-"`
 	// Publish is nil for a platform whose publishing is not written yet.
 	Publish PublishFunc `json:"-"`
+	// Stats reads the works' views, likes and so on, and the followers;
+	// nil for a platform not read yet.
+	Stats StatsFunc `json:"-"`
 	// Collections is whether Publish adds materials to a collection (合集).
 	Collections bool `json:"collections,omitempty"`
 	// Limits are how long the platform lets titles and texts be, by
@@ -229,6 +232,7 @@ var All = []*Platform{
 		Cookie:  "SESSDATA", CookieDomain: "bilibili.com",
 		CookieDomains: []string{"bilibili.com"},
 		Publish:       publishBilibili,
+		Stats:         statsBilibili,
 		Limits:        map[string]Limits{"video": biliLimits, "article": biliArticleLimits},
 		Check:         checkBilibili,
 	},
@@ -238,6 +242,7 @@ var All = []*Platform{
 		Cookie:  "sessionid", CookieDomain: "douyin.com",
 		CookieDomains: []string{"douyin.com"},
 		Publish:       publishDouyin,
+		Stats:         statsDouyin,
 		Limits:        map[string]Limits{"video": douyinLimits, "article": douyinImageLimits},
 		Check:         checkPictures,
 		Collections:   true,
@@ -253,6 +258,7 @@ var All = []*Platform{
 		LoginMark:     "passport",
 		CookieDomains: []string{"kuaishou.com"},
 		Publish:       publishKuaishou,
+		Stats:         statsKuaishou,
 		Limits:        map[string]Limits{"video": kuaishouLimits, "article": kuaishouLimits},
 		Check:         checkPictures,
 	},
@@ -262,6 +268,7 @@ var All = []*Platform{
 		LoginMark:     "login",
 		CookieDomains: []string{"xiaohongshu.com"},
 		Publish:       publishXiaohongshu,
+		Stats:         statsXiaohongshu,
 		Limits:        map[string]Limits{"video": xhsLimits, "article": xhsLimits},
 		Collections:   true,
 	},
@@ -271,6 +278,7 @@ var All = []*Platform{
 		LoginMark:     "login",
 		CookieDomains: []string{"channels.weixin.qq.com"},
 		Publish:       publishWeixinChannels,
+		Stats:         statsChannels,
 		Limits:        map[string]Limits{"video": channelsLimits, "article": channelsImageLimits},
 		Check:         checkPictures,
 		Collections:   true,
@@ -283,6 +291,7 @@ var All = []*Platform{
 		// take in Channels', and a login here would drop that one.
 		CookieDomains: []string{"mp.weixin.qq.com"},
 		Publish:       publishWeixinMP,
+		Stats:         statsWeixinMP,
 		Limits:        map[string]Limits{"article": mpLimits, "images": mpImageLimits},
 		// Mass sending needs the admin's QR scan on the phone anyway.
 		AutoNote: "全自动只保存到草稿箱，群发需在公众号后台扫码确认",
