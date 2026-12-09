@@ -88,11 +88,8 @@ func publishJuejin(ctx context.Context, b *browser.Browser, j Job) error {
 	}
 
 	j.Report("填写发布设置")
-	if err := clickVisible(ctx, page, `.publish-popup > button`, "^发布$", 10*time.Second); err != nil {
+	if err := juejinOpenPanel(ctx, page); err != nil {
 		return err
-	}
-	if _, err := find(page, `.publish-popup .panel .category-list`, 10*time.Second); err != nil {
-		return errors.New("发布设置没有弹出")
 	}
 	if err := clickVisible(ctx, page, `.publish-popup .category-list .item`, "^"+juejinCategory+"$", 5*time.Second); err != nil {
 		return fmt.Errorf("分类里没有「%s」", juejinCategory)
@@ -115,15 +112,50 @@ func publishJuejin(ctx context.Context, b *browser.Browser, j Job) error {
 		j.Report("已填写完成，请在浏览器中检查后在发布设置里点「确定并发布」" + note)
 		return nil
 	}
+	return juejinSubmit(ctx, page, j, note)
+}
+
+// juejinSubmit clicks 确定并发布. As on Baijiahao, the panel now and then
+// ignores the click right after it is filled, saying nothing (2026-12-09);
+// a later click publishes. One that went through leaves the editor, so a
+// click is never repeated after the page has answered.
+func juejinSubmit(ctx context.Context, page *rod.Page, j Job, note string) error {
 	j.Report("提交发布")
 	startNotes(page)
-	if err := clickVisible(ctx, page, `.publish-popup .footer button`, "^确定并发布$", 10*time.Second); err != nil {
-		return err
-	}
-	if err := waitPublished(ctx, page, []string{"/published"}, "发布成功"); err != nil {
-		return err
+	for try := 1; ; try++ {
+		if err := clickVisible(ctx, page, `.publish-popup .footer button`, "^确定并发布$", 10*time.Second); err != nil {
+			return err
+		}
+		err := waitPublishedFor(ctx, page, []string{"/published"}, "发布成功", 30*time.Second)
+		if err == nil {
+			break
+		}
+		if try == 3 || ctx.Err() != nil || newNotes(page) != "" {
+			return err
+		}
 	}
 	return finish(page, j, "发布成功"+note)
+}
+
+// juejinOpenPanel clicks 发布 until the publish settings panel shows. The
+// panel is always in the page, hidden, and a click right after the body is
+// filled is sometimes ignored.
+func juejinOpenPanel(ctx context.Context, page *rod.Page) error {
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		shown, err := page.Timeout(evalTimeout).Eval(`() => !!document.querySelector(".publish-popup .panel .category-list .item")?.offsetParent`)
+		if err == nil && shown.Value.Bool() {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("发布设置没有弹出")
+		}
+		if err := clickVisible(ctx, page, `.publish-popup > button`, "^发布$", 10*time.Second); err != nil {
+			return err
+		}
+		if err := sleep(ctx, 3*time.Second); err != nil {
+			return err
+		}
+	}
 }
 
 // juejinBody is a script setting the editor's Markdown: each data URL
