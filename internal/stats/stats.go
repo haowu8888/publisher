@@ -67,7 +67,7 @@ const day = 24 * time.Hour
 
 // Marks are the ages a work's counts are kept at.
 var Marks = []Mark{
-	{"1d", day, day},
+	{"1d", day, 12 * time.Hour},
 	{"3d", 3 * day, day},
 	{"7d", 7 * day, 2 * day},
 	{"30d", 30 * day, 5 * day},

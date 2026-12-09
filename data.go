@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -49,26 +53,46 @@ type Data struct {
 	running bool
 	// platform is the one being read, for the page to show.
 	platform string
+	// pushedAt and pushErr are how the last push to the radar went;
+	// unpushed is set while a read has not reached it.
+	pushedAt time.Time
+	pushErr  string
+	unpushed bool
 }
 
 // StatsInfo is what the 数据 page shows.
 type StatsInfo struct {
 	Running bool `json:"running"`
 	// Platform is the name of the platform being read.
-	Platform  string           `json:"platform,omitempty"`
-	LastRun   time.Time        `json:"lastRun"`
-	Platforms []PlatformStats  `json:"platforms"`
-	Works     []*stats.Work    `json:"works"`
-	Titles    map[string]Title `json:"titles"`
+	Platform  string          `json:"platform,omitempty"`
+	LastRun   time.Time       `json:"lastRun"`
+	Platforms []PlatformStats `json:"platforms"`
+	// Groups are the works of the last 60 days, newest first, each group
+	// one video or article on the platforms it went to.
+	Groups []WorkGroup `json:"groups"`
 	// Auto is whether the app reads the stats by itself.
 	Auto bool `json:"auto"`
+	// Radar is the 创作雷达 site the stats go to, if any, and how the last
+	// push went.
+	Radar    string    `json:"radar,omitempty"`
+	PushedAt time.Time `json:"pushedAt"`
+	PushErr  string    `json:"pushErr,omitempty"`
 }
 
-// Title is a material's title and kind, by its id, for the works matched
-// to it.
-type Title struct {
-	Title string     `json:"title"`
-	Kind  store.Kind `json:"kind"`
+// WorkGroup is one video or article as it went out to the platforms: the
+// works matched to one material, or else those whose titles start alike
+// and that came out about together, since the library drops materials
+// once published.
+type WorkGroup struct {
+	Title string `json:"title"`
+	Kind  string `json:"kind"`
+	// MaterialID is the material in the library, if it still is.
+	MaterialID  string    `json:"materialId,omitempty"`
+	PublishedAt time.Time `json:"publishedAt"`
+	// Works are by platform id.
+	Works map[string]stats.Work `json:"works"`
+
+	key string
 }
 
 // PlatformStats is a platform's followers and how its last read went.
@@ -90,7 +114,11 @@ type DayCount struct {
 func (d *Data) Info() StatsInfo {
 	data := d.stats.Data()
 	d.mu.Lock()
-	info := StatsInfo{Running: d.running, Platform: d.platform, LastRun: data.LastRun, Titles: map[string]Title{}, Auto: !d.store.Settings().NoStats}
+	st := d.store.Settings()
+	info := StatsInfo{
+		Running: d.running, Platform: d.platform, LastRun: data.LastRun, Auto: !st.NoStats,
+		Radar: st.Radar.URL, PushedAt: d.pushedAt, PushErr: d.pushErr,
+	}
 	d.mu.Unlock()
 	for _, p := range platforms.All {
 		if p.Stats == nil {
@@ -104,16 +132,70 @@ func (d *Data) Info() StatsInfo {
 		info.Platforms = append(info.Platforms, ps)
 	}
 	cut := time.Now().Add(-statsShown)
-	info.Works = []*stats.Work{}
+	var works []*stats.Work
 	for _, w := range stats.Sorted(data.Works) {
 		if w.PublishedAt.After(cut) {
-			info.Works = append(info.Works, w)
+			works = append(works, w)
 		}
 	}
-	for _, m := range d.store.Materials() {
-		info.Titles[m.ID] = Title{m.Title, m.Kind}
-	}
+	info.Groups = groupWorks(works, d.store.Materials())
 	return info
+}
+
+// groupWindow is how far apart the platforms' times of one video or
+// article may be: the official account sends drafts when the user does.
+const groupWindow = 48 * time.Hour
+
+// groupWorks gathers works, newest first, into one group per video or
+// article.
+func groupWorks(works []*stats.Work, materials []store.Material) []WorkGroup {
+	titles := map[string]store.Material{}
+	for _, m := range materials {
+		titles[m.ID] = m
+	}
+	groups := []WorkGroup{}
+	for _, w := range works {
+		key := fold(w.Title)
+		i := slices.IndexFunc(groups, func(g WorkGroup) bool {
+			if _, taken := g.Works[w.Platform]; taken || g.Kind != w.Kind {
+				return false
+			}
+			if w.MaterialID != "" && g.MaterialID != "" {
+				return g.MaterialID == w.MaterialID
+			}
+			return g.PublishedAt.Sub(w.PublishedAt).Abs() <= groupWindow && samePrefix(g.key, key)
+		})
+		if i < 0 {
+			groups = append(groups, WorkGroup{Title: w.Title, Kind: w.Kind, PublishedAt: w.PublishedAt, Works: map[string]stats.Work{}, key: key})
+			i = len(groups) - 1
+		}
+		g := &groups[i]
+		g.Works[w.Platform] = *w
+		if w.PublishedAt.Before(g.PublishedAt) {
+			g.PublishedAt = w.PublishedAt
+		}
+		// Platforms cut long titles: keep the longest.
+		if len([]rune(w.Title)) > len([]rune(g.Title)) {
+			g.Title, g.key = w.Title, key
+		}
+		if m, ok := titles[w.MaterialID]; ok && g.MaterialID == "" {
+			g.MaterialID = m.ID
+		}
+	}
+	for i := range groups {
+		if m, ok := titles[groups[i].MaterialID]; ok {
+			groups[i].Title = m.Title
+		}
+	}
+	return groups
+}
+
+// samePrefix reports whether folded titles a and b start alike: in their
+// first ten letters, or all of the shorter one's, if it has four.
+func samePrefix(a, b string) bool {
+	ra, rb := []rune(a), []rune(b)
+	n := min(len(ra), len(rb), 10)
+	return n >= 4 && string(ra[:n]) == string(rb[:n])
 }
 
 // Collect reads every platform's stats now, in the background; the page
@@ -148,6 +230,12 @@ func (d *Data) afterTasks() {
 func (d *Data) watch() {
 	for {
 		time.Sleep(30 * time.Minute)
+		d.mu.Lock()
+		retry := d.unpushed && !d.running
+		d.mu.Unlock()
+		if retry {
+			d.Push()
+		}
 		if d.store.Settings().NoStats || time.Since(d.stats.LastRun()) < statsDaily || d.tasksBusy() {
 			continue
 		}
@@ -189,8 +277,9 @@ func (d *Data) collect(ctx context.Context) {
 	defer func() {
 		d.mu.Lock()
 		d.running, d.platform = false, ""
+		d.unpushed = true
 		d.mu.Unlock()
-		StatsUpdated.Broadcast(d.Info())
+		d.Push()
 	}()
 	since := time.Now().Add(-statsSince)
 	for _, p := range platforms.All {
@@ -278,4 +367,66 @@ func (d *Data) rematch() {
 	if err := d.stats.Matched(matcher(d.store.Materials())); err != nil {
 		log.Println("stats:", err)
 	}
+}
+
+// pushTimeout bounds a push to the radar, which may be slow to reach.
+const pushTimeout = 30 * time.Second
+
+// Push sends the stats to the 创作雷达 site set in the settings, if any;
+// the page hears how it went through statsUpdated. A push that fails is
+// tried again by watch, and by the next read.
+func (d *Data) Push() error {
+	r := d.store.Settings().Radar
+	err := push(r, d.Info())
+	d.mu.Lock()
+	switch {
+	case r.URL == "":
+		d.pushErr = ""
+	case err != nil:
+		d.pushErr = err.Error()
+		log.Println("radar:", err)
+	default:
+		d.pushedAt, d.pushErr, d.unpushed = time.Now(), "", false
+	}
+	d.mu.Unlock()
+	StatsUpdated.Broadcast(d.Info())
+	return err
+}
+
+func push(r store.Radar, info StatsInfo) error {
+	if r.URL == "" {
+		return nil
+	}
+	body, err := json.Marshal(struct {
+		LastRun   time.Time       `json:"lastRun"`
+		Platforms []PlatformStats `json:"platforms"`
+		Groups    []WorkGroup     `json:"groups"`
+	}{info.LastRun, info.Platforms, info.Groups})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(r.URL, "/")+"/api/push", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("创作雷达地址不对：%w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+r.Token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("连不上创作雷达：%w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		var e struct {
+			Error string `json:"error"`
+		}
+		json.NewDecoder(res.Body).Decode(&e)
+		if e.Error == "" {
+			e.Error = res.Status
+		}
+		return fmt.Errorf("创作雷达拒绝了推送：%s", e.Error)
+	}
+	return nil
 }

@@ -21,6 +21,12 @@ export interface AccountInfo {
   checkedAt: string;
 }
 
+/** DayCount is a count on a date, "2006-01-02". */
+export interface DayCount {
+  date: string;
+  count: number;
+}
+
 /**
  * FolderInfo is a folder the library syncs from and the files in it that
  * are new.
@@ -79,6 +85,14 @@ export interface Material {
   published?: Record<string, string>;
 }
 
+export interface Metrics {
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  favorites: number;
+}
+
 export type Mode = string;
 
 /**
@@ -100,6 +114,26 @@ export interface PendingMaterial {
   /** File is the name of its video or article file. */
   file?: string;
   images?: number;
+}
+
+/** PlatformStats is a platform's followers and how its last read went. */
+export interface PlatformStats {
+  id: string;
+  name: string;
+  /** Followers are by local date, oldest first. */
+  followers: DayCount[];
+  run: Run;
+}
+
+export interface Radar {
+  url?: string;
+  token?: string;
+}
+
+export interface Run {
+  at: string;
+  works: number;
+  error?: string;
 }
 
 export interface Schedule {
@@ -133,6 +167,8 @@ export interface Settings {
   quote?: string;
   autoSync?: boolean;
   noUpdateCheck?: boolean;
+  noStats?: boolean;
+  radar: Radar;
   import: Import;
   ui: UI;
 }
@@ -146,6 +182,29 @@ export interface SettingsInfo {
   version: string;
   /** BackgroundURL is where the page loads the background image from. */
   backgroundURL?: string;
+}
+
+/** StatsInfo is what the 数据 page shows. */
+export interface StatsInfo {
+  running: boolean;
+  /** Platform is the name of the platform being read. */
+  platform?: string;
+  lastRun: string;
+  platforms: PlatformStats[];
+  /**
+   * Groups are the works of the last 60 days, newest first, each group
+   * one video or article on the platforms it went to.
+   */
+  groups: WorkGroup[];
+  /** Auto is whether the app reads the stats by itself. */
+  auto: boolean;
+  /**
+   * Radar is the 创作雷达 site the stats go to, if any, and how the last
+   * push went.
+   */
+  radar?: string;
+  pushedAt: string;
+  pushErr?: string;
 }
 
 export type Status = string;
@@ -228,6 +287,35 @@ export interface UpdateState {
   installing: boolean;
   done: number;
   error?: string;
+}
+
+export interface Work {
+  platform: string;
+  id: string;
+  title: string;
+  kind: string;
+  url?: string;
+  publishedAt: string;
+  materialId?: string;
+  metrics: Metrics;
+  checkedAt: string;
+  marks?: Record<string, Metrics>;
+}
+
+/**
+ * WorkGroup is one video or article as it went out to the platforms: the
+ * works matched to one material, or else those whose titles start alike
+ * and that came out about together, since the library drops materials
+ * once published.
+ */
+export interface WorkGroup {
+  title: string;
+  kind: string;
+  /** MaterialID is the material in the library, if it still is. */
+  materialId?: string;
+  publishedAt: string;
+  /** Works are by platform id. */
+  works: Record<string, Work>;
 }
 
 // ---- Services ----
@@ -429,6 +517,33 @@ export const Publisher = {
   },
 } as const;
 
+/**
+ * Data reads the platforms' stats (views, likes, followers) for the 数据
+ * page: after each round of the schedule's tasks while the browser is
+ * open anyway, once a day otherwise, and when the user asks.
+ */
+export const Data = {
+  /**
+   * Collect reads every platform's stats now, in the background; the page
+   * hears of it through statsUpdated.
+   */
+  collect(): Promise<void> {
+    return call("Data.Collect");
+  },
+  /** Info returns the stats of the works published in the last 60 days. */
+  info(): Promise<StatsInfo> {
+    return call("Data.Info");
+  },
+  /**
+   * Push sends the stats to the 创作雷达 site set in the settings, if any;
+   * the page hears how it went through statsUpdated. A push that fails is
+   * tried again by watch, and by the next read.
+   */
+  push(): Promise<void> {
+    return call("Data.Push");
+  },
+} as const;
+
 /** Settings are the app's preferences, with the ones the system keeps. */
 export const Settings = {
   /** ClearBackground goes back to the plain page color. */
@@ -503,6 +618,11 @@ export const Scheduler = {
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
+  /**
+   * StatsUpdated is sent when a read of the platforms' stats starts and when
+   * it ends.
+   */
+  statsUpdated: event<StatsInfo>("statsUpdated"),
   /** TaskUpdated is sent whenever a publish task changes. */
   taskUpdated: event<Task>("taskUpdated"),
   /** AccountUpdated is sent whenever a platform's login state is learned. */

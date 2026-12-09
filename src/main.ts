@@ -130,7 +130,7 @@ function setView(v: View) {
   view.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "ease-out" });
   // The pending list snapshots titles and platforms; edits since then would show stale.
   if (v === "schedule") refreshSchedule();
-  if (v === "data") refreshStats();
+  if (v === "data" || v === "settings") refreshStats();
   // New files may have landed in the sync folders.
   if (v === "library") refreshFolders();
 }
@@ -1086,37 +1086,27 @@ const count = (n: number) => (n >= 10000 ? `${(n / 10000).toFixed(n >= 100000 ? 
 
 async function refreshStats() {
   state.stats = await Data.info();
-  if (state.view === "data") render();
+  if (state.view === "data" || state.view === "settings") render();
   renderStatsBadge();
+}
+
+// radarStatus says how the last push to the radar went.
+function radarStatus() {
+  const info = state.stats;
+  if (!info?.radar) return "还没设置创作雷达地址";
+  if (info.pushErr) return `推送失败：${info.pushErr}`;
+  return new Date(info.pushedAt).getFullYear() > 2000 ? `上次推送 ${whenText(info.pushedAt)}` : "这次启动后还没推送过";
 }
 
 function renderStatsBadge() {
   $("#stats-badge").hidden = !state.stats?.running;
 }
 
-// StatRow is one material's works on the platforms, or one work published
-// outside the app.
-type StatRow = { key: string; title: string; kind: string; at: string; matched: boolean; works: Record<string, Work> };
+type Group = StatsInfo["groups"][number];
 
-function statRows(info: StatsInfo): StatRow[] {
-  const rows = new Map<string, StatRow>();
-  for (const w of info.works) {
-    const key = w.materialId || `${w.platform}/${w.id}`;
-    let row = rows.get(key);
-    if (!row) {
-      const m = w.materialId ? info.titles[w.materialId] : undefined;
-      row = { key, title: m?.title ?? w.title, kind: m?.kind ?? w.kind, at: w.publishedAt, matched: !!m, works: {} };
-      rows.set(key, row);
-    }
-    if (w.publishedAt < row.at) row.at = w.publishedAt;
-    row.works[w.platform] ??= w;
-  }
-  return [...rows.values()];
-}
-
-const views = (r: StatRow) => Object.values(r.works).reduce((n, w) => n + w.metrics.views, 0);
+const views = (r: Group) => Object.values(r.works).reduce((n, w) => n + w.metrics.views, 0);
 // firstDay sums the views a day after publishing, of the works read then.
-const firstDay = (r: StatRow) => {
+const firstDay = (r: Group) => {
   const marks = Object.values(r.works).flatMap((w) => (w.marks?.["1d"] ? [w.marks["1d"].views] : []));
   return marks.length ? marks.reduce((a, b) => a + b, 0) : undefined;
 };
@@ -1125,7 +1115,8 @@ function workCell(w?: Work) {
   if (!w) return `<td class="num muted">—</td>`;
   const m = w.metrics;
   const tip = [`播放 ${m.views}`, `点赞 ${m.likes}`, `评论 ${m.comments}`, `分享 ${m.shares}`, `收藏 ${m.favorites}`];
-  for (const [k, label] of [["1d", "首日"], ["3d", "3 天"], ["7d", "7 天"], ["30d", "30 天"]]) {
+  const marks: [string, string][] = [["1d", "首日"], ["3d", "3 天"], ["7d", "7 天"], ["30d", "30 天"]];
+  for (const [k, label] of marks) {
     const v = w.marks?.[k];
     if (v) tip.push(`${label}播放 ${v.views}`);
   }
@@ -1161,13 +1152,14 @@ function renderData() {
       <span class="muted"><small>${
         info?.running ? `正在读取${info.platform ? `：${esc(info.platform)}` : ""}…` : info && new Date(info.lastRun).getFullYear() > 2000 ? `上次读取 ${esc(whenText(info.lastRun))}` : ""
       }</small></span>
+      ${info?.radar ? `<span class="${info.pushErr ? "err" : "muted"}" title="${esc(info.radar)}"><small>${esc(radarStatus())}</small></span>` : ""}
       <button data-act="collect" ${info?.running ? "disabled" : ""} title="打开自动化浏览器，逐个读取各平台的作品数据和粉丝数，约一两分钟">立即读取</button></div>`;
   if (!info) return void (view.innerHTML = head);
   const cols = info.platforms.filter((p) => state.accounts.find((a) => a.id === p.id)?.kinds.includes(kind));
-  const rows = statRows(info)
+  const rows = info.groups
     .filter((r) => r.kind === kind)
-    .sort((a, b) => (state.statsSort === "views" ? views(b) - views(a) : b.at.localeCompare(a.at)));
-  const n = (k: string) => statRows(info).filter((r) => r.kind === k).length;
+    .sort((a, b) => (state.statsSort === "views" ? views(b) - views(a) : b.publishedAt.localeCompare(a.publishedAt)));
+  const n = (k: string) => info.groups.filter((r) => r.kind === k).length;
   const tab = (k: string, label: string) =>
     `<button class="${kind === k ? "active" : ""}" data-act="kind" data-kind="${k}">${label} <small>${n(k)}</small></button>`;
   const sortBtn = (s: string, label: string) => `<button class="${state.statsSort === s ? "active" : ""}" data-stats-sort="${s}">${label}</button>`;
@@ -1189,8 +1181,8 @@ function renderData() {
                 .map((p) => `<th class="num">${esc(p.name)}</th>`)
                 .join("")}</tr></thead><tbody>${rows
                 .map(
-                  (r) => `<tr><td>${esc(r.title)}${r.matched ? "" : `<div class="muted"><small>不在素材库</small></div>`}</td>
-                  <td class="muted nowrap"><small>${esc(whenText(r.at))}</small></td>
+                  (r) => `<tr><td>${r.materialId ? `<button class="link" data-open="${r.materialId}" title="在素材库打开">${esc(r.title)}</button>` : esc(r.title)}</td>
+                  <td class="muted nowrap"><small>${esc(whenText(r.publishedAt))}</small></td>
                   <td class="num"><strong>${count(views(r))}</strong></td>
                   <td class="num">${firstDay(r) === undefined ? `<span class="muted">—</span>` : count(firstDay(r)!)}</td>
                   ${cols.map((p) => workCell(r.works[p.id])).join("")}</tr>`,
@@ -1210,6 +1202,10 @@ events.statsUpdated.on((info) => {
     toast(failed.length ? `数据读取完成，${failed.map((p) => p.name).join("、")}失败` : "数据读取完成", failed.length > 0);
   }
   if (state.view === "data") render();
+  else if (state.view === "settings") {
+    const el = document.querySelector('[data-act="radar-push"]')?.closest(".setting")?.querySelector("small");
+    if (el) el.textContent = radarStatus();
+  }
   renderStatsBadge();
 });
 
@@ -1427,6 +1423,16 @@ function renderSettings() {
       <div class="section">
         <h3>作品数据</h3>
         ${check("stats", !st.noStats, "自动读取作品数据", "定时发布的任务跑完后（最多每三小时一次）顺便读取各平台的播放、点赞和粉丝数；一天都没读过时自己打开浏览器读一次。在「数据」页查看")}
+        <label class="setting">
+          <span class="label"><strong>创作雷达地址</strong><small>每次读完数据推送到这个网站，手机上也能看；留空不推送</small></span>
+          <input type="url" class="setting-text" data-radar="url" value="${esc(st.radar?.url ?? "")}" placeholder="https://radar.example.com" /></label>
+        <label class="setting">
+          <span class="label"><strong>推送令牌</strong><small>创作雷达部署时设的 RADAR_PUSH_TOKEN</small></span>
+          <input type="password" class="setting-text" data-radar="token" value="${esc(st.radar?.token ?? "")}" autocomplete="off" /></label>
+        <div class="setting">
+          <span class="label"><strong>推送</strong><small>${esc(radarStatus())}</small></span>
+          <button data-act="radar-push" ${st.radar?.url ? "" : "disabled"}>立即推送</button>
+        </div>
       </div>
       <div class="section">
         <h3>数据</h3>
@@ -1511,6 +1517,8 @@ view.addEventListener("change", (e) => {
   const cb = e.target as HTMLInputElement;
   const key = cb.dataset.ui;
   if (key) return void saveUI({ [key]: key === "accent" ? cb.value : Number(cb.value) });
+  const radar = cb.dataset.radar as "url" | "token" | undefined;
+  if (radar) return void saveSettings((s) => (s.settings.radar = { ...s.settings.radar, [radar]: cb.value.trim() }));
   const platform = cb.dataset.collection;
   if (platform) {
     return void saveSettings((s) => (s.settings.collections = { ...s.settings.collections, [platform]: cb.value.trim() }));
@@ -1622,6 +1630,9 @@ view.addEventListener("click", async (e) => {
 
   const sel = state.materials.find((m) => m.id === state.selected);
   switch (d.act) {
+    case "radar-push":
+      if (await attempt(async () => (await Data.push(), true))) toast("已推送到创作雷达");
+      return;
     case "collect":
       if (await attempt(async () => (await Data.collect(), true))) toast("开始读取各平台数据，浏览器会打开一会儿");
       return;

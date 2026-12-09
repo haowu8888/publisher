@@ -293,6 +293,8 @@ td.actions { white-space: nowrap; text-align: right; }
 .data-bar .kind-tabs.inline { margin-left: 0; margin-right: auto; }
 .stats-table td.num, .stats-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stats-table td.nowrap { white-space: nowrap; }
+.stats-table button.link { padding: 0; border: none; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.stats-table button.link:hover { color: var(--accent); }
 
 /* Schedule */
 .switch { display: flex; gap: 8px; align-items: center; font-weight: 600; cursor: pointer; }

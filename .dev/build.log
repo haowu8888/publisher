@@ -3,7 +3,7 @@ $ mygo build -platform "windows/amd64"
   MyGo!!!!! v0.8.3  build
 
   o Generating the TypeScript client
-  √ src/mygo.ts is up to date  8.2s
+  √ src/mygo.ts is up to date  1.4s
   o Building the frontend
   web | $ tsc --noEmit && vite build
   web | [36mvite v8.3.7 [32mbuilding client environment for production...[36m[39m
@@ -11,21 +11,21 @@ $ mygo build -platform "windows/amd64"
   web | ✓ 7 modules transformed.
   web | rendering chunks...
   web | computing gzip size...
-  web | dist/index.html                  1.33 kB │ gzip:  0.63 kB
-  web | dist/assets/index-BQhYxN4S.css  19.60 kB │ gzip:  4.65 kB
-  web | dist/assets/index-CyggaSpQ.js   58.66 kB │ gzip: 20.39 kB
+  web | dist/index.html                  1.46 kB │ gzip:  0.66 kB
+  web | dist/assets/index-BdySp32R.css  20.60 kB │ gzip:  4.84 kB
+  web | dist/assets/index-DplxvPCU.js   65.67 kB │ gzip: 22.75 kB
   web |
   web | [32m✓ built in 46ms[39m
-  √ Built the frontend  457ms
+  √ Built the frontend  456ms
   o Compiling windows/amd64
-  √ Compiled windows/amd64  8.2s
+  √ Compiled windows/amd64  7.7s
   o Creating publisher-setup-0.1.0-amd64.exe
-  √ Created publisher-setup-0.1.0-amd64.exe  15.6s
+  √ Created publisher-setup-0.1.0-amd64.exe  12.9s
   i Copied 2 resources next to the executable
 
-  √ Built Publisher 0.1.0 in 39.7s
+  √ Built Publisher 0.1.0 in 29.7s
 
     build/windows-amd64/
-      Publisher.exe                      18.2 MB
-      publisher-setup-0.1.0-amd64.exe     5.9 MB
+      Publisher.exe                      18.3 MB
+      publisher-setup-0.1.0-amd64.exe     6.0 MB
 

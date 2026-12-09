@@ -168,10 +168,19 @@ type Settings struct {
 	// NoStats stops the app reading the platforms' stats by itself, after
 	// the schedule's tasks and once a day.
 	NoStats bool `json:"noStats,omitempty"`
+	// Radar is where the stats go after each read, for the radar's page.
+	Radar Radar `json:"radar"`
 	// Import is how imported and synced files become materials.
 	Import Import `json:"import"`
 	// UI is the look: colors, style, background.
 	UI UI `json:"ui"`
+}
+
+// Radar is the 创作雷达 site the stats are pushed to; none when URL is
+// empty.
+type Radar struct {
+	URL   string `json:"url,omitempty"`
+	Token string `json:"token,omitempty"`
 }
 
 // Import is how imported and synced files become materials; zero values
