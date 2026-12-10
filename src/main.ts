@@ -7,6 +7,7 @@ import { Accounts, Data, Library, Publisher, Scheduler, Settings, Updates, event
 import type { AccountInfo, FolderInfo, Material, PendingMaterial, ScheduleInfo, SettingsInfo, StatsInfo, SyncInfo, Task, UpdateState, Work } from "./mygo";
 import { initRadar, loadRadar, loadReports, radarClick, radarInput, reportsPage, takeRadar, topicsPage } from "./radar";
 import { count, days, drawBars, signed, spark } from "./chart";
+import { initLicense, licenseAction, licenseRow } from "./license";
 
 type View = "library" | "accounts" | "tasks" | "schedule" | "topics" | "data" | "reports" | "settings";
 
@@ -1340,6 +1341,10 @@ function renderSettings() {
     <div class="view-head"><h2>设置</h2></div>
     <div class="view-body">
       <div class="section">
+        <h3>授权</h3>
+        <div class="setting" id="license-row">${licenseRow()}</div>
+      </div>
+      <div class="section">
         <h3>常规</h3>
         ${check("openAtLogin", info.openAtLogin, "开机自启", "登录 Windows 后自动启动，并直接隐藏到托盘，定时发布照常进行")}
         ${check("tray", !st.quitOnClose, "关闭窗口时隐藏到托盘", "关掉后点窗口的关闭按钮会直接退出应用，定时发布也随之停止")}
@@ -1571,6 +1576,7 @@ view.addEventListener("click", async (e) => {
   if (!target) return;
   const d = target.dataset;
   if ((state.view === "topics" || state.view === "reports") && (await radarClick(target))) return;
+  if (d.act?.startsWith("license-") && (await licenseAction(d.act, view))) return;
 
   // Most buttons of the library draw it again, and with it the editor.
   // Those that keep it, or save it themselves, are left to.
@@ -1860,6 +1866,7 @@ view.addEventListener("click", async (e) => {
   Settings.get(),
 ]);
 state.update = await Updates.state();
+await initLicense({ toast, ask, settingsShown: () => state.view === "settings" });
 applyLook(state.settings);
 setView("library");
 

@@ -1,3 +1,4 @@
 $ mygo generate
   o Generating the TypeScript client
-  √ Wrote src/mygo.ts  3.0s
+  √ Wrote src/mygo.ts  2.9s
+$ tsc --noEmit

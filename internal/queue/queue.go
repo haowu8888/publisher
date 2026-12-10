@@ -40,6 +40,19 @@ type Queue struct {
 	// afterRun runs once a round of tasks is done, before the browser
 	// that round opened is closed.
 	afterRun func()
+	// gate refuses tasks when the app is not licensed.
+	gate func() error
+}
+
+// Gate has fn approve every task added, retried or run: without a license
+// (or trial) the app publishes nothing. Call it before tasks run.
+func (q *Queue) Gate(fn func() error) { q.gate = fn }
+
+func (q *Queue) allowed() error {
+	if q.gate == nil {
+		return nil
+	}
+	return q.gate()
 }
 
 // AfterRun has fn run after each round of tasks, while the browser they
@@ -61,6 +74,9 @@ func New(s *store.Store, b *browser.Browser, shotDir string, onUpdate func(store
 func (q *Queue) Add(materialID string, platformIDs []string, mode store.Mode) ([]store.Task, error) {
 	m, err := q.store.Material(materialID)
 	if err != nil {
+		return nil, err
+	}
+	if err := q.allowed(); err != nil {
 		return nil, err
 	}
 	for _, id := range platformIDs {
@@ -101,6 +117,9 @@ func (q *Queue) Retry(id string) error {
 	if i := slices.IndexFunc(tasks, func(t store.Task) bool { return t.ID == id }); i >= 0 {
 		if _, err := q.store.Material(tasks[i].MaterialID); err != nil {
 			return errors.New("素材已删除，不能重试")
+		}
+		if err := q.allowed(); err != nil {
+			return err
 		}
 	}
 	t, err := q.store.UpdateTask(id, func(t *store.Task) {
@@ -211,7 +230,11 @@ func (q *Queue) run(t store.Task) (keep bool) {
 
 	q.update(t.ID, func(t *store.Task) { t.Status, t.Step = store.StatusRunning, "准备中" })
 	q.browser.ForgetLast()
-	err := q.publish(ctx, t)
+	// Queued while the trial ran, run after it ended.
+	err := q.allowed()
+	if err == nil {
+		err = q.publish(ctx, t)
+	}
 	if errors.Is(err, platforms.ErrNotLoggedIn) {
 		q.onLoggedOut(t.Platform)
 	}

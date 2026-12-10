@@ -71,6 +71,23 @@ export interface Import {
 
 export type Kind = string;
 
+/**
+ * LicenseInfo is the license state for the page: the lock screen when the
+ * app may not be used, and the settings page's 授权 section.
+ */
+export interface LicenseInfo {
+  state: string;
+  pro: boolean;
+  plan: string;
+  key: string;
+  expires: string | null;
+  renewBefore: string | null;
+  trialUsed: boolean;
+  note: string;
+  shopURL: string;
+  fingerprint: string;
+}
+
 export interface Limits {
   title: number;
   text: number;
@@ -501,6 +518,36 @@ export interface WorkGroup {
 
 // ---- Services ----
 
+/**
+ * License is the 授权 service: the app may be used with a license or
+ * during the trial, not otherwise.
+ */
+export const License = {
+  /** Activate binds a license key to this computer. */
+  activate(key: string): Promise<LicenseInfo> {
+    return call("License.Activate", key);
+  },
+  /** Deactivate frees this computer's seat so the key can go on another one. */
+  deactivate(): Promise<LicenseInfo> {
+    return call("License.Deactivate");
+  },
+  /** Get returns the license state. */
+  get(): Promise<LicenseInfo> {
+    return call("License.Get");
+  },
+  /**
+   * OpenShop opens the account center, where licenses are bought and
+   * computers unbound, in the system browser.
+   */
+  openShop(): Promise<void> {
+    return call("License.OpenShop");
+  },
+  /** Refresh asks the server again now (renewal, or the trial). */
+  refresh(): Promise<LicenseInfo> {
+    return call("License.Refresh");
+  },
+} as const;
+
 /** Library manages the videos and articles to publish. */
 export const Library = {
   /** AddFolder asks for a folder to sync from as well. */
@@ -852,6 +899,8 @@ export const events = {
    * it ends.
    */
   statsUpdated: event<StatsInfo>("statsUpdated"),
+  /** LicenseChanged is broadcast whenever the license state changes. */
+  licenseChanged: event<LicenseInfo>("licenseChanged"),
   /**
    * RadarUpdated is sent when the topics change: a run starts or ends, a
    * topic is marked, the settings are saved.

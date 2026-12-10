@@ -504,3 +504,20 @@ button.more { width: 100%; margin-top: 10px; }
 .r-status.has { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 .r-pop { display: none; position: absolute; top: 100%; left: 0; z-index: 30; margin-top: 6px; min-width: 260px; max-width: 420px; padding: 8px 10px; border-radius: 8px; background: light-dark(#ffffff, #1a1d24); border: 1px solid var(--line); box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); color: var(--text); font-size: 12px; line-height: 1.6; flex-direction: column; text-decoration: none; }
 .r-status.has:hover .r-pop { display: flex; }
+
+/* The lock screen: without a license (or the trial) the app cannot be used. */
+.lock { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px); }
+.lock[hidden] { display: none; }
+.lock-card {
+  width: min(460px, 100%); display: flex; flex-direction: column; gap: 14px; padding: 28px 26px 22px;
+  border: 1px solid var(--line); border-radius: calc(var(--radius) + 6px); background: var(--panel);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.18);
+}
+.lock-card h2 { margin: 0; font-size: 20px; }
+.lock-card p { margin: 0; line-height: 1.7; color: var(--muted); }
+.lock-card .note { color: var(--bad); }
+.license-form { display: flex; gap: 8px; }
+.license-form input { flex: 1; min-width: 0; font-family: ui-monospace, Consolas, monospace; letter-spacing: 0.04em; }
+.lock-card .row-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.lock-card small { color: var(--muted); }
+.license-inline { width: 220px; font-family: ui-monospace, Consolas, monospace; }

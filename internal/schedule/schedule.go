@@ -27,7 +27,20 @@ type Scheduler struct {
 	before func()
 	// onRun is told of every run, with what it did.
 	onRun func(store.Schedule)
+	// allow says whether the license covers scheduled publishing.
+	allow func() error
 	mu    sync.Mutex
+}
+
+// Allow has fn decide whether the set times run, as the license covers
+// scheduled publishing or not.
+func (x *Scheduler) Allow(fn func() error) { x.allow = fn }
+
+func (x *Scheduler) allowed() error {
+	if x.allow == nil {
+		return nil
+	}
+	return x.allow()
 }
 
 // New starts the schedule.
@@ -46,7 +59,7 @@ func (x *Scheduler) loop() {
 				kinds = append(kinds, k)
 			}
 		}
-		if sc.Enabled && len(kinds) > 0 {
+		if sc.Enabled && len(kinds) > 0 && x.allowed() == nil {
 			x.before()
 			x.Run(kinds...)
 		}

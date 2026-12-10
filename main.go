@@ -43,7 +43,14 @@ func main() {
 		Import:    accounts.importCookies,
 	})
 
-	library := &Library{store: s}
+	// Without a license (or the trial) the page shows the lock screen and
+	// the queue, schedule and sync folders refuse to work.
+	lic := newLicense(filepath.Join(dir, "license.json"))
+	q.Gate(lic.allowed)
+	mygo.Bind(lic)
+	go lic.watch()
+
+	library := &Library{store: s, allowed: lic.allowed}
 	mygo.Bind(library)
 	mygo.Bind(accounts)
 	mygo.Bind(&Publisher{store: s, queue: q})
@@ -85,14 +92,16 @@ func main() {
 	// The schedule's runs bring in the sync folders' new files first, when
 	// the settings say so.
 	autoSync := func() {
-		if !s.Settings().AutoSync {
+		if !s.Settings().AutoSync || lic.allowed() != nil {
 			return
 		}
 		if _, err := library.sync(true); err != nil {
 			log.Println("sync:", err)
 		}
 	}
-	mygo.Bind(&Scheduler{store: s, sched: schedule.New(s, q, autoSync, func(sc store.Schedule) { ScheduleRan.Broadcast(sc) })})
+	sched := schedule.New(s, q, autoSync, func(sc store.Schedule) { ScheduleRan.Broadcast(sc) })
+	sched.Allow(lic.allowed)
+	mygo.Bind(&Scheduler{store: s, sched: sched})
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{

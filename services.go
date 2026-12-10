@@ -42,6 +42,8 @@ var ScheduleRan = mygo.NewEvent[store.Schedule]("scheduleRan")
 // Library manages the videos and articles to publish.
 type Library struct {
 	store *store.Store
+	// allowed refuses syncing when the app is not licensed.
+	allowed func() error
 }
 
 // List returns all materials, newest first.
@@ -169,6 +171,11 @@ func (l *Library) RemoveFolder(dir string) ([]FolderInfo, error) {
 // file is added once only: deleting its material does not bring it back.
 // A folder that cannot be read is skipped; Folders tells why.
 func (l *Library) SyncFolders() ([]store.Material, error) {
+	if l.allowed != nil {
+		if err := l.allowed(); err != nil {
+			return nil, err
+		}
+	}
 	if len(l.store.Folders()) == 0 {
 		return nil, errors.New("还没有添加同步文件夹")
 	}
