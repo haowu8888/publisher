@@ -186,6 +186,9 @@ export interface RadarInfo {
   lastRun?: string;
   lastError?: string;
   running: boolean;
+  progress?: string;
+  started?: string;
+  detail?: string[];
   scoring: boolean;
   settings: Settings;
   builtIn: RadarBuiltIn;
@@ -390,6 +393,8 @@ export interface TopicView {
   firstAt: string;
   createdAt: string;
   status: string;
+  picks?: string[];
+  made?: string[];
   pick?: string;
   statusAt?: string;
   score: number;

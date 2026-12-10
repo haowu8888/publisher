@@ -207,6 +207,22 @@ func TestMarkAndRecheck(t *testing.T) {
 	if _, err := r.Mark(9, "done", "", now); !errors.Is(err, ErrNoTopic) {
 		t.Fatalf("missing = %v", err)
 	}
+	// Picked as a news video and an article too: done as one, it waits as
+	// the other; done as both, it is done.
+	r.Mark(1, "picked", "图文", now)
+	if v, _ := r.Mark(1, "done", "新闻", now); v.Status != "picked" || strings.Join(v.Picks, ",") != "图文" || strings.Join(v.Made, ",") != "新闻" || v.Pick != "图文" {
+		t.Fatalf("after news done = %+v", v.Topic)
+	}
+	if v, _ := r.Mark(1, "done", "图文", now); v.Status != "done" || v.Picks != nil || len(v.Made) != 2 {
+		t.Fatalf("after both done = %+v", v.Topic)
+	}
+	// Picked again after done: waits once more.
+	if v, _ := r.Mark(1, "picked", "日报", now); v.Status != "picked" || v.Pick != "日报" {
+		t.Fatalf("picked after done = %+v", v.Topic)
+	}
+	if v, _ := r.Mark(1, "open", "日报", now); v.Status != "done" {
+		t.Fatalf("pick taken back = %+v", v.Topic)
+	}
 	r.Mark(1, "open", "", now)
 	r.made = func() []string { return []string{"OpenAI 发布 GPT-7（已写好）"} }
 	r.ask = func(ctx context.Context, system, user string, out any) error {
@@ -234,6 +250,12 @@ func TestSettingsMerge(t *testing.T) {
 	}
 	if p := s.Public(); p.Models[0].Key != "" || !p.Models[0].HasKey || p.Token != "" {
 		t.Fatalf("public = %+v", p)
+	}
+	// A feed typed without its scheme is taken as https; a row left empty
+	// is dropped.
+	e, err := Merge(old, Settings{Extra: []Source{{Name: "R", URL: " rsshub.app/x ", Browser: true, Kind: "x"}, {}}})
+	if err != nil || len(e.Extra) != 1 || e.Extra[0].URL != "https://rsshub.app/x" || !e.Extra[0].Own || !e.Extra[0].Browser || e.Extra[0].Kind != "" {
+		t.Fatalf("extra = %+v, %v", e.Extra, err)
 	}
 	for _, bad := range []Settings{
 		{Models: []Model{{Name: "x", Base: "ftp://a", Key: "k", Model: "m"}}},

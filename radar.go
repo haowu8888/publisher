@@ -69,6 +69,15 @@ func newRadar(path string, data *Data, s *store.Store) (*Radar, error) {
 		return nil, err
 	}
 	x := &Radar{r: r, data: data, store: s}
+	r.OnProgress = x.changed
+	// A run's page shows how long it has waited on what.
+	go func() {
+		for range time.Tick(10 * time.Second) {
+			if r.Running() {
+				x.changed()
+			}
+		}
+	}()
 	// The API's token: the one the old 创作雷达 site took, which the skills
 	// and the toolbox already have, or a new one.
 	if r.Settings().Token == "" {
@@ -86,7 +95,7 @@ func newRadar(path string, data *Data, s *store.Store) (*Radar, error) {
 // Info returns the topics, the day's picks, the sources and the settings.
 func (x *Radar) Info() RadarInfo {
 	srcs := append([]radar.Source{}, radar.Sources...)
-	srcs = append(srcs, radar.XSource(radar.XAccounts))
+	srcs = append(srcs, radar.XSources(radar.XAccounts)...)
 	return RadarInfo{
 		Overview: x.r.Overview(time.Now()),
 		Settings: x.r.Settings().Public(),

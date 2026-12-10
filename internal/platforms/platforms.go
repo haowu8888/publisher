@@ -194,10 +194,6 @@ var (
 	// CSDN takes its tags apart from the text.
 	csdnLimits      = Limits{Title: 100}
 	csdnVideoLimits = Limits{Title: 30, Text: 150}
-	// AcFun takes its tags apart from its description.
-	acfunLimits = Limits{Title: 50, Text: 1000}
-	// AcFun's articles take a description of 50 characters.
-	acfunArticleLimits = Limits{Title: 50, Text: 50}
 	// YouTube takes its tags apart from the description.
 	youtubeLimits = Limits{Title: 100, Text: 5000}
 	// Juejin takes its tags apart from the text.
@@ -332,6 +328,7 @@ var All = []*Platform{
 		CookieDomains: []string{"dayu.com"},
 		Check:         checkDayu,
 		Publish:       publishDayu,
+		Stats:         statsDayu,
 		Limits:        map[string]Limits{"video": dayuVideoLimits, "article": dayuArticleLimits},
 	},
 	{
@@ -353,6 +350,7 @@ var All = []*Platform{
 		Cookie:  "ppinf", CookieDomain: "sohu.com",
 		CookieDomains: []string{"sohu.com"},
 		Publish:       publishSohu,
+		Stats:         statsSohu,
 		Limits:        map[string]Limits{"video": sohuVideoLimits, "article": sohuPostLimits},
 	},
 	{
@@ -373,6 +371,7 @@ var All = []*Platform{
 		Cookie:  "HDCN", CookieDomain: "mgtv.com",
 		CookieDomains: []string{"mgtv.com"},
 		Publish:       publishMgtv,
+		Stats:         statsMgtv,
 		Check:         checkMgtv,
 		Limits:        map[string]Limits{"video": mgtvLimits},
 	},
@@ -383,6 +382,7 @@ var All = []*Platform{
 		Cookie:  "P00001", CookieDomain: "iqiyi.com",
 		CookieDomains: []string{"iqiyi.com"},
 		Publish:       publishIqiyi,
+		Stats:         statsIqiyi,
 		Limits:        map[string]Limits{"video": iqiyiLimits},
 	},
 	{
@@ -417,6 +417,7 @@ var All = []*Platform{
 		Cookie:  "JSESSIONID", CookieDomain: "yidianzixun.com",
 		CookieDomains: []string{"yidianzixun.com"},
 		Publish:       publishYidian,
+		Stats:         statsYidian,
 		Check:         checkYidian,
 		Limits:        map[string]Limits{"video": yidianVideoLimits, "article": yidianArticleLimits},
 	},
@@ -426,6 +427,7 @@ var All = []*Platform{
 		Cookie:  "UserName", CookieDomain: "csdn.net",
 		CookieDomains: []string{"csdn.net"},
 		Publish:       publishCSDN,
+		Stats:         statsCSDN,
 		Check:         checkCSDN,
 		Limits:        map[string]Limits{"video": csdnVideoLimits, "article": csdnLimits},
 	},
@@ -435,16 +437,9 @@ var All = []*Platform{
 		Cookie:  "sessionid", CookieDomain: "juejin.cn",
 		CookieDomains: []string{"juejin.cn"},
 		Publish:       publishJuejin,
+		Stats:         statsJuejin,
 		Check:         checkJuejin,
 		Limits:        map[string]Limits{"article": juejinLimits},
-	},
-	{
-		ID: "acfun", Name: "AcFun", Kinds: videoText,
-		HomeURL: "https://member.acfun.cn/",
-		Cookie:  "acPasstoken", CookieDomain: "acfun.cn",
-		CookieDomains: []string{"acfun.cn"},
-		Publish:       publishAcfun,
-		Limits:        map[string]Limits{"video": acfunLimits, "article": acfunArticleLimits},
 	},
 	{
 		// Studio sends a visitor to accounts.google.com. Google ties its
@@ -455,6 +450,7 @@ var All = []*Platform{
 		CookieDomains: []string{"youtube.com", "google.com"},
 		LoginNote:     "需在本应用里登录：Google 不认从 Chrome 复制的登录",
 		Publish:       publishYoutube,
+		Stats:         statsYoutube,
 		Limits:        map[string]Limits{"video": youtubeLimits},
 	},
 }

@@ -17,7 +17,7 @@ import (
 type Asker func(ctx context.Context, system, user string, out any) error
 
 // llmTimeout bounds one call: a batch of 25 stories takes a minute or so.
-const llmTimeout = 3 * time.Minute
+const llmTimeout = 2 * time.Minute
 
 // NewAsker returns the Asker for m.
 func NewAsker(m Model) Asker {

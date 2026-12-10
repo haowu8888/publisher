@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Publisher 登录同步",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "description": "把本浏览器里各发布平台的登录状态同步到 Publisher 桌面应用。",
   "permissions": ["cookies"],
   "host_permissions": [
@@ -24,8 +24,7 @@
     "*://*.163.com/*",
     "*://*.yidianzixun.com/*",
     "*://*.csdn.net/*",
-    "*://*.juejin.cn/*",
-    "*://*.acfun.cn/*"
+    "*://*.juejin.cn/*"
   ],
   "action": {
     "default_title": "同步登录到 Publisher",

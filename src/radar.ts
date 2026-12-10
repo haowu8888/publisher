@@ -7,7 +7,7 @@ import type { Model, RadarInfo, Report, Settings as RadarSettings, TopicView } f
 import { count, signed } from "./chart";
 import { esc } from "./util";
 
-const PICKS = ["图文", "新闻", "日报", "解说"];
+const PICKS = ["图文", "新闻", "日报"];
 
 type Host = { toast: (msg: string, bad?: boolean) => void; render: () => void };
 let host: Host = { toast: () => {}, render: () => {} };
@@ -34,8 +34,10 @@ export async function loadRadar() {
   if (!s.draft) s.draft = structuredClone(s.info.settings);
 }
 
-// radarUpdated keeps the page current; the settings draft stays.
+// radarUpdated keeps the page current; the settings draft stays, with what
+// was typed in the form and not saved yet (the page is drawn again).
 export function takeRadar(info: RadarInfo) {
+  collect();
   s.info = info;
 }
 
@@ -61,8 +63,11 @@ export function topicsPage() {
   const tabs = `<div class="kind-tabs inline">
       <button class="${s.tab === "topics" ? "active" : ""}" data-rtab="topics">选题</button>
       <button class="${s.tab === "settings" ? "active" : ""}" data-rtab="settings">雷达设置</button></div>`;
-  const status = r ? (r.running ? "正在抓取…" : r.lastRun ? `抓取于 ${when(r.lastRun)}` : "") : "";
-  const head = `<div class="view-head"><h2>选题</h2>${tabs}<span class="muted"><small>${esc(status)}</small></span>
+  const mins = r?.started ? Math.floor((Date.now() - new Date(r.started).getTime()) / 60000) : 0;
+  const status = r ? (r.running ? `正在抓取：${r.progress || "…"}${mins ? `（已 ${mins} 分钟）` : ""}` : r.lastRun ? `抓取于 ${when(r.lastRun)}` : "") : "";
+  const detail = r?.running ? (r.detail ?? []) : r?.lastError ? [`上次出错：${r.lastError}`] : [];
+  const pop = detail.length ? `<span class="r-pop">${detail.map((x) => `<span>${esc(x)}</span>`).join("")}</span>` : "";
+  const head = `<div class="view-head"><h2>选题</h2>${tabs}<span class="muted r-status ${detail.length ? "has" : ""}"><small>${esc(status)}</small>${pop}</span>
     <button data-ract="run" ${r?.running ? "disabled" : ""} title="读一遍全部信息源，让模型合并、打分新报道，约几分钟">立即抓取</button></div>`;
   if (!r) return `${head}<div class="view-body"><p class="muted">正在加载…</p></div>`;
   return `${head}<div class="view-body">${s.tab === "settings" ? settingsBody() : topicsBody(r)}</div>`;
@@ -78,7 +83,8 @@ function topicsBody(r: RadarInfo) {
   const inDigest = new Set(digestAll.map((t) => t.id));
   const picked = r.picked;
   const pickedIds = new Set(picked.map((t) => t.id));
-  const digest = digestAll.filter(matches);
+  // Picked ones wait under 已选待做; done and dismissed ones are gone.
+  const digest = digestAll.filter((t) => t.status === "open" && matches(t));
   const rest = r.topics.filter((t) => t.status === "open" && !inDigest.has(t.id) && !pickedIds.has(t.id) && matches(t));
   const chip = (v: string, label: string) => `<button class="chip ${s.form === v ? "on" : ""}" data-rform="${v}">${label}</button>`;
   const failing = r.sources.filter((x) => x.error);
@@ -90,7 +96,7 @@ function topicsBody(r: RadarInfo) {
     <div class="r-split">
       <div>
         <div class="section"><h3>今日选题 <small class="muted">${r.digest ? `${md(r.digest.date)} 早上选出` : `每天 ${esc(r.settings.digestAt)} 选出，今天的还没到`}</small></h3>${
-          digest.length ? `<ul class="topics">${digest.map(item).join("")}</ul>` : `<p class="muted">${r.digest ? "没有符合筛选的。" : r.scoring ? "还没选出来，下面是全部候选。" : "还没有配置打分模型（雷达设置 → 模型），现在只抓取不打分。"}</p>`
+          digest.length ? `<ul class="topics">${digest.map(item).join("")}</ul>` : `<p class="muted">${r.digest ? (digestAll.some((t) => t.status === "open") ? "没有符合筛选的。" : "今天的都处理过了，下面还有全部候选。") : r.scoring ? "还没选出来，下面是全部候选。" : "还没有配置打分模型（雷达设置 → 模型），现在只抓取不打分。"}</p>`
         }</div>
         <div class="section"><h3>全部候选 <small class="muted">近 3 天，${rest.length} 条</small></h3>${
           rest.length ? `<ul class="topics">${rest.slice(0, s.shown).map(item).join("")}</ul>` : `<p class="muted">暂时没有。</p>`
@@ -98,7 +104,7 @@ function topicsBody(r: RadarInfo) {
       </div>
       <aside>
         <div class="section"><h3>已选待做 <small class="muted">写作流程开工时取走</small></h3>${
-          picked.length ? `<ul class="topics compact">${picked.map(item).join("")}</ul>` : `<p class="muted"><small>在选题上点「做图文」「做新闻」等，就会排到这里。</small></p>`
+          picked.length ? `<ul class="topics compact">${picked.map(item).join("")}</ul>` : `<p class="muted"><small>在选题上点「做图文」「做新闻」等，就会排到这里；一个选题可以再点「也做…」做成几种。</small></p>`
         }</div>
         <div class="section"><h3>信息源 <small class="muted">${r.sources.length - failing.length}/${r.sources.length} 正常</small></h3>
           <p><small>上一轮收进 ${r.sources.reduce((n, x) => n + (x.items ?? 0), 0)} 条报道。</small></p>
@@ -113,13 +119,19 @@ function topicsBody(r: RadarInfo) {
 function item(t: TopicView) {
   const outlets = [...new Map(t.reports.map((x) => [x.source, x])).values()];
   const regions = [...new Set(outlets.map((x) => x.region).filter(Boolean))];
+  // A topic can wait to be made in more than one form, each marked done
+  // by its own workflow.
+  const picks = t.picks ?? [], made = t.made ?? [];
+  const more = PICKS.filter((p) => !picks.includes(p) && !made.includes(p));
   const action =
-    t.status === "picked"
-      ? `<span class="tag on">已选：${esc(t.pick ?? "")}</span><button class="ghost" data-rmark="${t.id}" data-status="open">撤销</button>`
-      : t.status === "done"
-        ? `<span class="tag">已做${t.pick ? `：${esc(t.pick)}` : ""}</span>`
-        : PICKS.map((p) => `<button data-rmark="${t.id}" data-status="picked" data-pick="${p}" class="${p === t.form ? "suggest" : ""}">做${p}</button>`).join("") +
-          `<button class="ghost" data-rmark="${t.id}" data-status="dismissed">不要</button>`;
+    t.status === "open"
+      ? PICKS.map((p) => `<button data-rmark="${t.id}" data-status="picked" data-pick="${p}" class="${p === t.form ? "suggest" : ""}">做${p}</button>`).join("") +
+        `<button class="ghost" data-rmark="${t.id}" data-status="dismissed">不要</button>`
+      : t.status === "dismissed"
+        ? `<span class="tag">不要了</span><button class="ghost" data-rmark="${t.id}" data-status="open">撤销</button>`
+        : picks.map((p) => `<span class="tag on">待做：${esc(p)}</span><button class="ghost" data-rmark="${t.id}" data-status="open" data-pick="${p}" title="不做成${esc(p)}了">撤销</button>`).join("") +
+          made.map((p) => `<span class="tag">已做：${esc(p)}</span>`).join("") +
+          more.map((p) => `<button class="ghost" data-rmark="${t.id}" data-status="picked" data-pick="${p}">也做${p}</button>`).join("");
   const parts = [`新闻价值 ${t.news}`, `可核实 ${t.verify}`, ...(t.fit == null ? [] : [`本账号预期 ${t.fit}`])].join(" · ");
   return `<li class="topic">
     <div class="score" title="${esc(parts)}（满分 10）">${t.score}</div>
@@ -227,6 +239,7 @@ function settingsBody() {
           <input class="rx-name" value="${esc(x.name)}" placeholder="名称"><input class="rx-url" value="${esc(x.url)}" placeholder="RSS / Atom 地址">
           <input class="rx-region" value="${esc(x.region ?? "")}" placeholder="地区">
           <label class="r-check"><input type="checkbox" class="rx-filter" ${x.filter ? "checked" : ""}> 只留 AI 相关</label>
+          <label class="r-check" title="直接请求被拦（如 Linux.do 有 Cloudflare）时，借你的 Chrome 在网站页面里读"><input type="checkbox" class="rx-browser" ${x.browser ? "checked" : ""}> 经浏览器读</label>
           <small>${stateOf(x.id)}</small><button class="ghost danger" data-rdelsrc="${i}">删除</button></div>`,
       )
       .join("")}
@@ -267,6 +280,7 @@ function collect() {
     x.url = q<HTMLInputElement>(".rx-url", el).value.trim();
     x.region = q<HTMLInputElement>(".rx-region", el).value.trim();
     x.filter = q<HTMLInputElement>(".rx-filter", el).checked;
+    x.browser = q<HTMLInputElement>(".rx-browser", el).checked;
   });
 }
 
@@ -355,7 +369,7 @@ export async function radarClick(target: HTMLElement): Promise<boolean> {
       s.draft!.models.push({ id: "", name: "", base: "", model: "", key: "" } as Model);
     } else if (d.ract === "addsrc") {
       collect();
-      s.draft!.extra.push({ id: "", name: "", url: "", region: "", group: "自加", filter: true });
+      s.draft!.extra.push({ id: "", name: "", url: "", region: "", group: "自加", filter: true, browser: false });
     } else if (d.ract === "save") {
       collect();
       (target as HTMLButtonElement).disabled = true;

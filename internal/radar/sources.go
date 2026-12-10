@@ -6,6 +6,7 @@
 package radar
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
@@ -88,7 +89,6 @@ var Sources = []Source{
 	{ID: "hn", Name: "Hacker News", Region: "社区", Group: "社区", URL: "https://hnrss.org/frontpage?points=150", Filter: true},
 	{ID: "simonw", Name: "Simon Willison", Region: "美国", Group: "社区", URL: "https://simonwillison.net/atom/everything/", Filter: true},
 	{ID: "marktechpost", Name: "MarkTechPost", Region: "美国", Group: "社区", URL: "https://www.marktechpost.com/feed/"},
-	{ID: "linuxdo", Name: "Linux.do 热门", Region: "中国", Group: "社区", URL: "https://linux.do/", Feed: "/top.rss?period=daily", Filter: true, Browser: true},
 	{ID: "v2ex", Name: "V2EX 技术", Region: "中国", Group: "社区", URL: "https://www.v2ex.com/feed/tab/tech.xml", Filter: true},
 	// China
 	{ID: "qbitai", Name: "量子位", Region: "中国", Group: "中文", URL: "https://www.qbitai.com/feed"},
@@ -103,19 +103,39 @@ var XAccounts = []string{
 	"OpenAI", "OpenAIDevs", "AnthropicAI", "claudeai", "GoogleDeepMind", "GoogleAI", "GeminiApp", "AIatMeta",
 	"MistralAI", "deepseek_ai", "Alibaba_Qwen", "Kimi_Moonshot", "Zai_org", "MiniMax__AI", "xai", "perplexity_ai",
 	"cursor_ai", "huggingface", "sama", "karpathy", "demishassabis", "AndrewYNg",
+	// People who break the news: leaks, launches spotted early, papers.
+	"testingcatalog", "btibor91", "kimmonismus", "rowancheung", "_akhaliq", "op7418", "dotey", "swyx",
 }
 
-// XSource is X's source for accounts: the search for their latest posts,
-// from the companies and people themselves, so first-hand.
-func XSource(accounts []string) Source {
-	q := make([]string, len(accounts))
-	for i, a := range accounts {
-		q[i] = "from:" + strings.TrimPrefix(a, "@")
+// xChunk is how many accounts one X search takes: its results page shows
+// the latest few dozen posts, which a few busy accounts would fill alone.
+const xChunk = 10
+
+// XSources are X's sources for accounts: searches for their latest posts
+// (from the companies and people themselves, so first-hand), ten accounts
+// each, with ids x, x2, x3…; and X 热帖, the most liked posts about AI of
+// the last two days, from anyone.
+func XSources(accounts []string) []Source {
+	var out []Source
+	for i := 0; i < len(accounts); i += xChunk {
+		part := accounts[i:min(i+xChunk, len(accounts))]
+		q := make([]string, len(part))
+		for j, a := range part {
+			q[j] = "from:" + strings.TrimPrefix(a, "@")
+		}
+		id, name := "x", "X 账号"
+		if n := i/xChunk + 1; n > 1 {
+			id, name = fmt.Sprintf("x%d", n), fmt.Sprintf("X 账号（%d）", n)
+		}
+		out = append(out, Source{
+			ID: id, Name: name, Region: "全球", Group: "社区", Kind: "x", Primary: true, Browser: true,
+			URL: "https://x.com/search?q=" + url.QueryEscape("("+strings.Join(q, " OR ")+") -filter:replies") + "&f=live",
+		})
 	}
-	return Source{
-		ID: "x", Name: "X 账号", Region: "全球", Group: "社区", Kind: "x", Primary: true, Browser: true,
-		URL: "https://x.com/search?q=" + url.QueryEscape("("+strings.Join(q, " OR ")+")") + "&f=live",
-	}
+	return append(out, Source{
+		ID: "xhot", Name: "X 热帖", Region: "全球", Group: "社区", Kind: "x", Browser: true, Filter: true,
+		URL: "https://x.com/search?q=" + url.QueryEscape("(AI OR OpenAI OR Anthropic OR Claude OR Gemini OR ChatGPT OR LLM OR DeepSeek OR Nvidia) min_faves:2000 -filter:replies within_time:2d") + "&f=top",
+	})
 }
 
 var (

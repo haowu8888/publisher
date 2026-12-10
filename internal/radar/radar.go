@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,7 +31,7 @@ const (
 )
 
 // Forms are what a topic can be made into.
-var Forms = []string{"图文", "新闻", "日报", "解说"}
+var Forms = []string{"图文", "新闻", "日报"}
 
 // Perf is how one of the account's works did: its views on all platforms.
 type Perf struct {
@@ -50,8 +51,67 @@ type Radar struct {
 	// ask, for tests, stands in for the settings' model.
 	ask Asker
 
-	runMu   sync.Mutex
-	running bool
+	// OnProgress, when set, hears of each step of a run.
+	OnProgress func()
+
+	runMu    sync.Mutex
+	running  bool
+	progress string
+	started  time.Time
+	// reading are the sources being read, by name, with when they began;
+	// failed the names of those that failed this run; stepAt when the
+	// step (a batch the model scores) began.
+	reading map[string]time.Time
+	failed  []string
+	stepAt  time.Time
+}
+
+// runLimit bounds a run: a model timing out batch after batch held one
+// up for most of an hour.
+const runLimit = 15 * time.Minute
+
+// step tells how far the run is.
+func (r *Radar) step(format string, args ...any) {
+	r.runMu.Lock()
+	r.progress, r.stepAt = fmt.Sprintf(format, args...), time.Now()
+	r.runMu.Unlock()
+	if r.OnProgress != nil {
+		r.OnProgress()
+	}
+}
+
+// Progress is the step a run is at and when it started, and, for a
+// closer look, what it is waiting on; empty when none goes on.
+func (r *Radar) Progress(now time.Time) (step string, started time.Time, detail []string) {
+	r.runMu.Lock()
+	defer r.runMu.Unlock()
+	if !r.running {
+		return "", time.Time{}, nil
+	}
+	since := func(t time.Time) string {
+		d := now.Sub(t).Round(time.Second)
+		if d < time.Minute {
+			return fmt.Sprintf("%d 秒", int(d.Seconds()))
+		}
+		return fmt.Sprintf("%d 分 %d 秒", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	if len(r.reading) > 0 {
+		names := make([]string, 0, len(r.reading))
+		for n := range r.reading {
+			names = append(names, n)
+		}
+		sort.Slice(names, func(i, j int) bool { return r.reading[names[i]].Before(r.reading[names[j]]) })
+		for _, n := range names {
+			detail = append(detail, fmt.Sprintf("正在读 %s（%s）", n, since(r.reading[n])))
+		}
+	} else if strings.HasPrefix(r.progress, "模型打分") {
+		detail = append(detail, fmt.Sprintf("等模型回答这一批（%s，一批最多等 %d 分钟，失败重试一次）", since(r.stepAt), int(llmTimeout.Minutes())))
+	}
+	if len(r.failed) > 0 {
+		detail = append(detail, fmt.Sprintf("读取失败 %d 个：%s", len(r.failed), strings.Join(r.failed, "、")))
+	}
+	detail = append(detail, fmt.Sprintf("这一轮已跑 %s，最多 %d 分钟", since(r.started), int(runLimit.Minutes())))
+	return r.progress, r.started, detail
 }
 
 // Open opens the radar's file at path.
@@ -123,17 +183,23 @@ func (r *Radar) Run(ctx context.Context, now time.Time) bool {
 		r.runMu.Unlock()
 		return false
 	}
-	r.running = true
+	r.running, r.progress, r.started = true, "读信息源", time.Now()
+	r.reading, r.failed = map[string]time.Time{}, nil
 	r.runMu.Unlock()
 	defer func() {
 		r.runMu.Lock()
 		r.running = false
 		r.runMu.Unlock()
 	}()
+	ctx, cancel := context.WithTimeout(ctx, runLimit)
+	defer cancel()
 	r.crawl(ctx, now)
 	var err error
 	if ask := r.asker("scoring"); ask != nil {
 		err = r.score(ctx, now, ask)
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("这一轮超过 %d 分钟，停下了，没打完分的留到下一轮（多半是模型一直超时）", int(runLimit.Minutes()))
 	}
 	r.st.mu.Lock()
 	r.st.s.LastRun, r.st.s.LastError = now, ""
@@ -154,12 +220,23 @@ func (r *Radar) crawl(ctx context.Context, now time.Time) {
 	}
 	close(queue)
 	var wg sync.WaitGroup
+	var done atomic.Int32
 	for range 4 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for s := range queue {
-				r.read(ctx, s, now)
+				r.runMu.Lock()
+				r.reading[s.Name] = time.Now()
+				r.runMu.Unlock()
+				failed := r.read(ctx, s, now)
+				r.runMu.Lock()
+				delete(r.reading, s.Name)
+				if failed {
+					r.failed = append(r.failed, s.Name)
+				}
+				r.runMu.Unlock()
+				r.step("读信息源 %d/%d", done.Add(1), len(sources))
 			}
 		}()
 	}
@@ -168,7 +245,7 @@ func (r *Radar) crawl(ctx context.Context, now time.Time) {
 
 // read reads one source, once more if it fails (connections abroad drop
 // now and then), and takes in its fresh stories.
-func (r *Radar) read(ctx context.Context, s Source, now time.Time) {
+func (r *Radar) read(ctx context.Context, s Source, now time.Time) (failed bool) {
 	body, err := r.fetch(ctx, s)
 	if err != nil && ctx.Err() == nil {
 		select {
@@ -188,7 +265,7 @@ func (r *Radar) read(ctx context.Context, s Source, now time.Time) {
 	if err != nil {
 		ss.Error, ss.Items = cut(err.Error(), 200), 0
 		r.st.s.SourceStates[s.ID] = ss
-		return
+		return true
 	}
 	// A page without dates (Anthropic's) read for the first time holds its
 	// whole history: take it as seen, not as news.
@@ -223,6 +300,7 @@ func (r *Radar) read(ctx context.Context, s Source, now time.Time) {
 		ss.Error = "没有读到条目"
 	}
 	r.st.s.SourceStates[s.ID] = ss
+	return len(items) == 0
 }
 
 type pending struct {
@@ -260,6 +338,10 @@ func (r *Radar) score(ctx context.Context, now time.Time, ask Asker) error {
 	// more, then left for the next run; the others go on.
 	var failures []string
 	for i := 0; i < len(todo); i += batch {
+		if ctx.Err() != nil {
+			break
+		}
+		r.step("模型打分 %d/%d 批", i/batch+1, (len(todo)+batch-1)/batch)
 		b := todo[i:min(i+batch, len(todo))]
 		err := r.scoreBatch(ctx, b, names, now, ask)
 		if err != nil && ctx.Err() == nil {
@@ -491,7 +573,11 @@ func (r *Radar) view(ids []int, now time.Time) []TopicView {
 		if reps == nil {
 			reps = []ReportView{}
 		}
-		out = append(out, TopicView{*t, Score(*t, reps, now, w), reps})
+		v := *t
+		if !slices.Contains(Forms, v.Form) {
+			v.Form = "图文"
+		}
+		out = append(out, TopicView{v, Score(v, reps, now, w), reps})
 	}
 	return out
 }
@@ -603,14 +689,14 @@ func (r *Radar) RecheckDone(ctx context.Context, now time.Time) error {
 	return r.st.save(now)
 }
 
-// Mark sets a topic's status: picked (with the form to make it in), done,
-// dismissed, or open again.
+// Mark sets a topic's status for a form (see Topic.mark): picked to make
+// in that form, done, open (taken back), or dismissed.
 func (r *Radar) Mark(id int, status, pick string, now time.Time) (TopicView, error) {
 	if !slices.Contains([]string{"open", "picked", "done", "dismissed"}, status) {
 		return TopicView{}, errors.New("未知的状态")
 	}
 	if status == "picked" && !slices.Contains(Forms, pick) {
-		return TopicView{}, errors.New("要选做成什么：图文、新闻、日报或解说")
+		return TopicView{}, errors.New("要选做成什么：图文、新闻或日报")
 	}
 	r.st.mu.Lock()
 	defer r.st.mu.Unlock()
@@ -618,14 +704,67 @@ func (r *Radar) Mark(id int, status, pick string, now time.Time) (TopicView, err
 	if t == nil {
 		return TopicView{}, ErrNoTopic
 	}
-	if status != "picked" && status != "done" {
-		pick = ""
-	}
-	t.Status, t.Pick, t.StatusAt = status, pick, now
+	t.mark(status, pick)
+	t.StatusAt = now
 	if err := r.st.save(now); err != nil {
 		return TopicView{}, err
 	}
 	return r.view([]int{id}, now)[0], nil
+}
+
+// mark takes a status for one form (pick), or for the whole topic when
+// pick is empty: picked adds a form to make; done moves a form (or all)
+// from Picks to Made; open takes a pick back (or the whole topic, made
+// ones too, back to the candidates); dismissed drops the topic.
+func (t *Topic) mark(status, pick string) {
+	without := func(l []string, x string) []string {
+		return slices.DeleteFunc(slices.Clone(l), func(y string) bool { return y == x })
+	}
+	switch {
+	case status == "picked":
+		if !slices.Contains(t.Picks, pick) {
+			t.Picks = append(t.Picks, pick)
+		}
+		t.Made = without(t.Made, pick)
+	case status == "done" && pick != "":
+		t.Picks = without(t.Picks, pick)
+		if !slices.Contains(t.Made, pick) {
+			t.Made = append(t.Made, pick)
+		}
+	case status == "done":
+		for _, p := range t.Picks {
+			if !slices.Contains(t.Made, p) {
+				t.Made = append(t.Made, p)
+			}
+		}
+		t.Picks = nil
+	case status == "open" && pick != "":
+		t.Picks = without(t.Picks, pick)
+	default:
+		t.Picks, t.Made = nil, nil
+	}
+	if len(t.Picks) == 0 {
+		t.Picks = nil
+	}
+	if len(t.Made) == 0 {
+		t.Made = nil
+	}
+	switch {
+	case status == "dismissed":
+		t.Status = "dismissed"
+	case len(t.Picks) > 0:
+		t.Status = "picked"
+	case len(t.Made) > 0 || status == "done":
+		t.Status = "done"
+	default:
+		t.Status = "open"
+	}
+	t.Pick = ""
+	if len(t.Picks) > 0 {
+		t.Pick = t.Picks[0]
+	} else if len(t.Made) > 0 {
+		t.Pick = t.Made[len(t.Made)-1]
+	}
 }
 
 // ErrNoTopic is a topic not there.
@@ -696,7 +835,7 @@ func firstN(s []string, n int) []string {
 const recheckPrompt = `你帮一个中文 AI 自媒体排除已经做过的选题。输入 JSON 里「候选」是选题（id + 标题），「已做」是账号最近做过或正在做的作品标题。和「已做」里某条讲的是同一件事的候选，把 id 列出来。只输出 JSON：{"done": [id, ...]}`
 
 // ScoringPrompt is the built-in prompt the stories are scored with.
-const ScoringPrompt = `你是一个中文 AI 科技自媒体的选题编辑。账号做三类内容：图文（3:4 卡片文章）、新闻短视频（一条新闻 40–55 秒）、AI 新闻日报（几条短新闻合成一期）、解说（讲清一个 AI 概念/工具/开源项目）。受众是对 AI 感兴趣的普通中文用户。
+const ScoringPrompt = `你是一个中文 AI 科技自媒体的选题编辑。账号做三类内容：图文（3:4 卡片文章）、新闻短视频（一条新闻 40–55 秒）、AI 新闻日报（几条短新闻合成一期）。受众是对 AI 感兴趣的普通中文用户。
 
 输入是 JSON：「已有选题」是最近三天已经建好的选题（id + 中文标题），「最近已发布」是账号最近发过的作品标题，「账号历史表现」（可能没有）是账号近一个月作品在各平台合计的播放/阅读，「新报道」是刚抓到的报道（i 是序号）。
 
@@ -706,12 +845,12 @@ const ScoringPrompt = `你是一个中文 AI 科技自媒体的选题编辑。�
 - relevant=false：和 AI 无关、纯广告/招聘/活动通知、或对中文受众没有意义。
 - 和「已有选题」是同一件事：{"i":0,"relevant":true,"primary":false,"topic":<已有选题 id>}
 - 和本批里更早一条新报道是同一件事：{"i":3,"relevant":true,"primary":false,"same_as":<那条的 i>}
-- 新的一件事：{"i":1,"relevant":true,"primary":<true/false>,"new":{"title":"中文选题标题，15–30 字，像一条新闻标题，说清谁做了什么","summary":"中文摘要 2–3 句，只写报道里有的事实，带关键数字和日期","form":"图文|新闻|日报|解说","news":0-10,"verify":0-10,"fit":0-10,"done":<true/false>,"why":"一句话：为什么值得做或不值得做"}}
+- 新的一件事：{"i":1,"relevant":true,"primary":<true/false>,"new":{"title":"中文选题标题，15–30 字，像一条新闻标题，说清谁做了什么","summary":"中文摘要 2–3 句，只写报道里有的事实，带关键数字和日期","form":"图文|新闻|日报","news":0-10,"verify":0-10,"fit":0-10,"done":<true/false>,"why":"一句话：为什么值得做或不值得做"}}
 
 判断「同一件事」看事件本身（同一个发布、同一笔交易、同一个判决），不看措辞或语言；同一家公司的两件不同的事不算同一件。
 primary：报道来源就是当事公司/机构本身（官方博客、新闻稿、论文作者、当事人自己发的帖子），为 true。
 news（新闻价值）：影响面大、头部公司或重要机构、普通人关心、有反差或冲突的高；小版本更新、软文、观点评论、融资金额很小的低。
 verify（可核实）：有官方公告、原始文件、多家主流媒体报道的高；只有单一匿名信源、传闻、自媒体转述的低。
 fit（本账号预期表现）：有「账号历史表现」时，按这个账号上播放多和播放少的作品是哪类题材、哪类说法，判断这个选题在本账号上可能的表现（像播放多的那些就高）；没有时给 5。
-form：有画面感、能讲成故事的单条大新闻选「新闻」；信息密、适合配图解读的选「图文」；小新闻选「日报」；适合讲清原理的选「解说」。
+form：有画面感、能讲成故事的单条大新闻选「新闻」；信息密、适合配图解读的选「图文」；小新闻选「日报」。
 done：和「最近已发布」里某条讲的是同一件事时为 true。`

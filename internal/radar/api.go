@@ -22,14 +22,21 @@ type Overview struct {
 	LastRun   time.Time    `json:"lastRun,omitzero"`
 	LastError string       `json:"lastError,omitempty"`
 	Running   bool         `json:"running"`
-	Scoring   bool         `json:"scoring"`
+	// Progress is the step a run is at, Started when it began, Detail
+	// what it waits on.
+	Progress string    `json:"progress,omitempty"`
+	Started  time.Time `json:"started,omitzero"`
+	Detail   []string  `json:"detail,omitempty"`
+	Scoring  bool      `json:"scoring"`
 }
 
 // Overview gathers the topics of the last three days, the day's picks,
 // the topics picked and the sources' states.
 func (r *Radar) Overview(now time.Time) Overview {
 	last, lastErr := r.LastRun()
+	progress, started, detail := r.Progress(now)
 	return Overview{
+		Progress: progress, Started: started, Detail: detail,
 		Digest: r.Digest(now.Format(time.DateOnly), now, false), Topics: r.Topics(now, 72), Picked: r.Picked(now),
 		Sources: r.SourceStates(), LastRun: last, LastError: lastErr, Running: r.Running(), Scoring: r.asker("scoring") != nil,
 	}

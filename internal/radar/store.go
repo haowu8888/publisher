@@ -28,7 +28,8 @@ type Topic struct {
 	ID      int    `json:"id"`
 	Title   string `json:"title"`
 	Summary string `json:"summary"`
-	// Form is the form the model suggests: 图文, 新闻, 日报 or 解说.
+	// Form is the form the model suggests: 图文, 新闻 or 日报 (解说, dropped
+	// 2026-12-10, shows as 图文).
 	Form   string `json:"form"`
 	News   int    `json:"news"`
 	Verify int    `json:"verify"`
@@ -39,9 +40,14 @@ type Topic struct {
 	DoneBefore bool      `json:"doneBefore,omitempty"`
 	FirstAt    time.Time `json:"firstAt"`
 	CreatedAt  time.Time `json:"createdAt"`
-	// Status is open, picked (with Pick, the form to make it in), done or
-	// dismissed.
+	// Status is open, picked (forms in Picks wait to be made), done (all
+	// made, in Made) or dismissed. A topic can be made in more than one
+	// form, an article and a news video both, each its workflow takes and
+	// marks done apart. Pick is Picks' first, or else Made's last, for
+	// callers before (2026-12-10) there could be more.
 	Status   string    `json:"status"`
+	Picks    []string  `json:"picks,omitempty"`
+	Made     []string  `json:"made,omitempty"`
 	Pick     string    `json:"pick,omitempty"`
 	StatusAt time.Time `json:"statusAt,omitzero"`
 }
@@ -100,6 +106,17 @@ func openStore(path string) (*store, error) {
 	}
 	if st.s.Topics == nil {
 		st.s.Topics = map[int]*Topic{}
+	}
+	// Topics picked when there was one form to a topic.
+	for _, t := range st.s.Topics {
+		if t.Pick != "" && t.Picks == nil && t.Made == nil {
+			switch t.Status {
+			case "picked":
+				t.Picks = []string{t.Pick}
+			case "done":
+				t.Made = []string{t.Pick}
+			}
+		}
 	}
 	if st.s.SourceStates == nil {
 		st.s.SourceStates = map[string]SourceState{}

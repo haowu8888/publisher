@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,6 +47,9 @@ func FetchPage(ctx context.Context, url string) (string, error) {
 type Browser struct {
 	// Node runs CLI, the agent-browser-cli.js its npm shim starts.
 	Node, CLI string
+	// turn lets one page be read at a time: X, searched in four background
+	// tabs at once, showed none of them any posts.
+	turn chan struct{}
 }
 
 // FindBrowser finds agent-browser-cli beside its npm shim on the PATH, or
@@ -62,7 +66,7 @@ func FindBrowser() *Browser {
 		}
 		cli := filepath.Join(filepath.Dir(shim), "node_modules", "@sleepinsummer", "agent-browser-cli", "npm", "bin", "agent-browser-cli.js")
 		if _, err := os.Stat(cli); err == nil {
-			return &Browser{Node: node, CLI: cli}
+			return &Browser{Node: node, CLI: cli, turn: make(chan struct{}, 1)}
 		}
 	}
 	return nil
@@ -72,6 +76,10 @@ func (b *Browser) run(ctx context.Context, timeout time.Duration, args ...string
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, b.Node, append([]string{b.CLI}, args...)...)
+	// Killed on the timeout, the CLI may leave a child holding its output
+	// open, and Output would wait for it for good (a run stuck at Linux.do
+	// for half an hour, 2026-12-10).
+	cmd.WaitDelay = 3 * time.Second
 	hide(cmd)
 	out, err := cmd.Output()
 	s := string(out)
@@ -85,6 +93,13 @@ func (b *Browser) run(ctx context.Context, timeout time.Duration, args ...string
 			return res.Result, nil
 		}
 		if res.Error != "" {
+			// A script's own error comes as JSON: {"error":{"message":…}}.
+			var e struct {
+				Error struct{ Message string } `json:"error"`
+			}
+			if json.Unmarshal([]byte(res.Error), &e) == nil && e.Error.Message != "" {
+				return nil, errors.New(e.Error.Message)
+			}
 			return nil, errors.New("浏览器：" + res.Error)
 		}
 	}
@@ -116,7 +131,7 @@ func find(v any, key string) any {
 	return nil
 }
 
-func (b *Browser) eval(ctx context.Context, tab, script string) (string, error) {
+func (b *Browser) eval(ctx context.Context, tab, script string, timeout time.Duration) (string, error) {
 	f, err := os.CreateTemp("", "radar-*.js")
 	if err != nil {
 		return "", err
@@ -124,7 +139,7 @@ func (b *Browser) eval(ctx context.Context, tab, script string) (string, error) 
 	defer os.Remove(f.Name())
 	f.WriteString(script)
 	f.Close()
-	res, err := b.run(ctx, 90*time.Second, "exec", "--tab", tab, "--file", f.Name())
+	res, err := b.run(ctx, timeout, "exec", "--tab", tab, "--file", f.Name())
 	if err != nil {
 		return "", err
 	}
@@ -132,9 +147,24 @@ func (b *Browser) eval(ctx context.Context, tab, script string) (string, error) 
 	return s, nil
 }
 
+// browserLimit bounds reading a page through the browser: a script that
+// never came back (Linux.do's fetch, 2026-12-10) held the run up for most
+// of half an hour.
+const browserLimit = 2 * time.Minute
+
 // Read opens url in a background tab, waits until a script can run in it,
 // and returns what script returns.
 func (b *Browser) Read(ctx context.Context, url, script string) (string, error) {
+	if b.turn != nil {
+		select {
+		case b.turn <- struct{}{}:
+			defer func() { <-b.turn }()
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, browserLimit)
+	defer cancel()
 	res, err := b.run(ctx, time.Minute, "open", url, "--background")
 	if err != nil {
 		return "", err
@@ -152,20 +182,24 @@ func (b *Browser) Read(ctx context.Context, url, script string) (string, error) 
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
-		s, err := b.eval(ctx, tab, "return document.readyState")
+		s, err := b.eval(ctx, tab, "return document.readyState", 15*time.Second)
 		ready = err == nil && (s == "complete" || s == "interactive")
 	}
 	if !ready {
 		return "", errors.New("浏览器标签页没有加载出来")
 	}
-	return b.eval(ctx, tab, script)
+	s, err := b.eval(ctx, tab, script, 90*time.Second)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "", fmt.Errorf("浏览器读了 %d 分钟没读完", int(browserLimit.Minutes()))
+	}
+	return s, err
 }
 
 // FetchInPage is the script reading path in a page: the site's own fetch,
 // with that browser's cookies, gets past Cloudflare.
 func FetchInPage(path string) string {
 	p, _ := json.Marshal(path)
-	return `const r = await fetch(` + string(p) + `); if (!r.ok) throw new Error("HTTP " + r.status); return await r.text();`
+	return `const r = await fetch(` + string(p) + `, { signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error("HTTP " + r.status); return await r.text();`
 }
 
 // XScript gathers the posts on X's search results, scrolling a few times,
@@ -189,6 +223,15 @@ const grab = () => {
     seen.set(link, { user, time: t.getAttribute("datetime"), link, text });
   }
 };
+// X answers a search made too often with "出错了。请尝试重新加载。" and a
+// 重试 button: try it twice, then say so.
+const failing = () => /出错了。请尝试重新加载|Something went wrong/.test(document.body.innerText) && !document.querySelector('article[data-testid="tweet"]');
+for (let i = 0; i < 2 && failing(); i++) {
+  const b = [...document.querySelectorAll('button,[role=button]')].find((e) => /^(重试|Retry)$/.test(e.innerText.trim()));
+  if (b) b.click();
+  await new Promise((r) => setTimeout(r, 5000));
+}
+if (failing()) throw new Error("X 搜索出错：多半是搜得太频繁被 X 限流，过一阵会恢复");
 for (let i = 0; i < 6; i++) {
   grab();
   window.scrollBy(0, window.innerHeight * 2);
@@ -196,6 +239,7 @@ for (let i = 0; i < 6; i++) {
 }
 grab();
 if (!seen.size && /login|i\/flow/.test(location.href)) throw new Error("X 没有登录");
+if (!seen.size && failing()) throw new Error("X 搜索出错：多半是搜得太频繁被 X 限流，过一阵会恢复");
 return JSON.stringify([...seen.values()]);`
 
 // Fetcher reads a source: through the browser when it needs one.
@@ -207,10 +251,17 @@ func Fetcher(b *Browser) func(ctx context.Context, s Source) (string, error) {
 		if b == nil {
 			return "", errors.New("没找到 agent-browser-cli，读不了需要浏览器的源")
 		}
-		script := XScript
-		if s.Kind != "x" {
-			script = FetchInPage(s.Feed)
+		if s.Kind == "x" {
+			return b.Read(ctx, s.URL, XScript)
 		}
-		return b.Read(ctx, s.URL, script)
+		// A feed of the user's own read through the browser (one behind
+		// Cloudflare, as Linux.do's) is fetched from its site's home page.
+		page, feed := s.URL, s.Feed
+		if feed == "" {
+			if u, err := neturl.Parse(s.URL); err == nil {
+				page, feed = u.Scheme+"://"+u.Host+"/", s.URL
+			}
+		}
+		return b.Read(ctx, page, FetchInPage(feed))
 	}
 }

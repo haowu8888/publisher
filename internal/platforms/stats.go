@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -126,6 +127,20 @@ func statsBilibili(ctx context.Context, b *browser.Browser, since time.Time) ([]
 			});
 			if (list.length < 20 || (works.at(-1).time < since)) break;
 		}
+		// 专栏 (since 2026-11-23).
+		for (let pn = 1; pn <= 10; pn++) {
+			const r = await (await fetch("https://member.bilibili.com/x/web/article/list?ps=20&sort=&group=0&mobi_app=pc&pn=" + pn, {credentials: "include"})).json();
+			if (r.code !== 0) throw new Error(r.message || "code " + r.code);
+			const list = r.artlist?.articles || [];
+			for (const a of list) {
+				const s = a.stats || {};
+				works.push({
+					id: "cv" + a.id, title: a.title, text: a.summary, kind: "article", url: "https://www.bilibili.com/read/cv" + a.id,
+					time: a.publish_time || a.ctime, views: s.view, likes: s.like, comments: s.reply, shares: s.share, favorites: s.favorite,
+				});
+			}
+			if (list.length < 20 || works.at(-1).time < since) break;
+		}
 		const st = await get("https://member.bilibili.com/x/web/index/stat");
 		return JSON.stringify({works, followers: st.total_fans ?? -1});
 	}`, since)
@@ -227,10 +242,12 @@ func statsWeixinMP(ctx context.Context, b *browser.Browser, since time.Time) ([]
 
 // capture opens url and gathers the bodies of the responses whose URLs
 // contain one of matches, by match. Lists that load more as the page
-// scrolls are scrolled until enough reports true, or nothing new comes.
+// scrolls are scrolled until enough reports true, or nothing new comes;
+// more, when not empty, is the script loading more instead (a pager's
+// next button).
 // Platforms that sign their requests in ways a script cannot repeat are
 // read this way.
-func capture(ctx context.Context, b *browser.Browser, url string, matches []string, enough func(map[string][]string) bool) (map[string][]string, error) {
+func capture(ctx context.Context, b *browser.Browser, url string, matches []string, more string, enough func(map[string][]string) bool) (map[string][]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, statsTimeout)
 	defer cancel()
 	rb, err := b.Get()
@@ -306,6 +323,11 @@ func capture(ctx context.Context, b *browser.Browser, url string, matches []stri
 		if enough(snapshot()) {
 			return snapshot(), nil
 		}
+		if more != "" {
+			page.Timeout(10 * time.Second).Eval(more)
+			wait = 6 * time.Second
+			continue
+		}
 		// Scroll whatever scrolls to its end: the window, or the list's own box.
 		page.Timeout(10 * time.Second).Eval(`() => {
 			for (const el of [document.scrollingElement, ...document.querySelectorAll("div, main, section, ul")]) {
@@ -344,7 +366,7 @@ func statsKuaishou(ctx context.Context, b *browser.Browser, since time.Time) ([]
 		return out
 	}
 	const listURL, infoURL = "/works/v2/video/pc/photo/list", "/pc/home/infoV2"
-	got, err := capture(ctx, b, "https://cp.kuaishou.com/article/manage/video", []string{listURL, infoURL}, func(got map[string][]string) bool {
+	got, err := capture(ctx, b, "https://cp.kuaishou.com/article/manage/video", []string{listURL, infoURL}, "", func(got map[string][]string) bool {
 		photos := parse(got[listURL])
 		// A page shorter than the 30 asked for is the last.
 		return len(got[infoURL]) > 0 && len(photos) > 0 && (photos[len(photos)-1].UploadTime < since.UnixMilli() || len(photos)%30 != 0)
@@ -417,7 +439,7 @@ func statsXiaohongshu(ctx context.Context, b *browser.Browser, since time.Time) 
 		return t
 	}
 	const listURL = "/creator/note/user/posted"
-	got, err := capture(ctx, b, "https://creator.xiaohongshu.com/new/note-manager", []string{listURL}, func(got map[string][]string) bool {
+	got, err := capture(ctx, b, "https://creator.xiaohongshu.com/new/note-manager", []string{listURL}, "", func(got map[string][]string) bool {
 		notes, last := parse(got[listURL])
 		// The pinned note comes first, whatever its age.
 		return last || len(notes) > 1 && when(notes[len(notes)-1]).Before(since)
@@ -628,4 +650,251 @@ func statsWeibo(ctx context.Context, b *browser.Browser, since time.Time) ([]sta
 		const info = await (await fetch("/ajax/profile/info?uid=" + uid)).json();
 		return JSON.stringify({works, followers: info.data?.user?.followers_count ?? window.$CONFIG.user.followers_count ?? -1});
 	}`, since)
+}
+
+func statsDayu(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://mp.dayu.com/dashboard/index", `async (since) => {
+		`+statsNum+`
+		const works = [];
+		for (let page = 1; page <= 10; page++) {
+			const d = (await (await fetch("/dashboard/getNewContentList?keyword=&currentView=all&source=all&currentTab=all&page=" + page + "&_=" + Date.now())).json()).dataList;
+			if (!d) throw new Error("作品列表没有返回数据");
+			for (const a of d.data || []) {
+				const n = a.realData || {};
+				// format_type 1002 are videos and 小视频, 1001 articles.
+				const video = a.format_type === 1002;
+				works.push({
+					id: a.content_id, title: a.title, kind: video ? "video" : "article", url: video ? "" : a.previewUrl,
+					time: Math.floor(Date.parse(String(a.publish_at).replace(" ", "T") + "+08:00") / 1000),
+					views: video ? n.video_vv : n.click_pv, likes: n.like_pv, comments: n.comment_pv, shares: n.share_pv, favorites: n.fav_pv,
+				});
+			}
+			if (page >= (d.totalPage || 1) || !works.length || works.at(-1).time < since) break;
+		}
+		// An account without followers shows "--".
+		const fans = await waitText(/粉丝数\s*([\d,.]+万?)/);
+		return JSON.stringify({works, followers: fans == null ? -1 : num(fans)});
+	}`, since)
+}
+
+func statsSohu(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://tv.sohu.com/s/center/index.html#/", `async (since) => {
+		const works = [];
+		let cursor = "";
+		for (let i = 0; i < 10; i++) {
+			const r = await (await fetch("https://my.tv.sohu.com/user/a/rvideo/myVideos/datas.do?includeCo=true&vStatus=6&keyword=&startTime=&endTime=&uploadFrom=8&orderBy=2&orderType=by_upload&mediaType=0&cursor=" + cursor, {credentials: "include"})).json();
+			if (r.status !== 200) throw new Error(r.statusText || "status " + r.status);
+			for (const v of r.data || []) works.push({
+				id: String(v.id), title: v.title, text: v.introduction, kind: "video", url: v.url,
+				time: Math.floor(v.uploadTime / 1000), views: v.videoPlayCount || 0,
+			});
+			if (!r.hasNext || !works.length || works.at(-1).time < since) break;
+			cursor = r.nextCursor;
+		}
+		// The creator center shows no follower count.
+		return JSON.stringify({works, followers: -1});
+	}`, since)
+}
+
+func statsYidian(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://mp.yidianzixun.com/#/Home", `async (since) => {
+		`+statsNum+`
+		// The works list carries no counts; 内容分析 does, a work at a time:
+		// "view" is how often it was shown, "click" how often read.
+		const works = [];
+		for (const [type, kind] of [[4, "article"], [1, "video"]]) {
+			for (let page = 1; page <= 10; page++) {
+				const r = await (await fetch("/model/Statistic?action=lists", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({post_type: type, page_no: page, page_size: 50, is_query_all: false, start_time: since * 1000, end_time: Date.now()})})).json();
+				const list = r.res || [];
+				for (const a of list) works.push({
+					id: a.doc_id, title: a.title, kind, url: "https://www.yidianzixun.com/article/" + a.doc_id,
+					time: Math.floor(a.date / 1000), views: a.click || 0, likes: (a.like || 0) + (a.thump_up || 0), comments: a.comment || 0, shares: a.share || 0,
+				});
+				if (list.length < 50) break;
+			}
+		}
+		const fans = await waitText(/粉丝量\s*累计\s*([\d,.]+万?)/);
+		return JSON.stringify({works, followers: fans == null ? -1 : num(fans)});
+	}`, since)
+}
+
+func statsMgtv(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://7.mgtv.com/video/list", `async (since) => {
+		// The API takes the login as parameters, from the cookies: the ticket
+		// is HDCN's part before "-".
+		const c = Object.fromEntries(document.cookie.split("; ").map((x) => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)]));
+		if (!c.HDCN) throw new Error("没有读到芒果TV的登录");
+		c.HDCN = c.HDCN.split("-")[0];
+		const works = [];
+		for (let page = 1; page <= 10; page++) {
+			// It refuses requests close together (请求过于频繁): space them.
+			let r;
+			for (let i = 0; i < 3; i++) {
+				await new Promise((ok) => setTimeout(ok, i ? 5000 : 1500));
+				r = await (await fetch("https://damang.api.mgtv.com/admin/video/list?pageSize=30&checkState=99&title=&pageNum=" + page + "&ticket=" + c.HDCN + "&uuid=" + c.uuid)).json();
+				if (!/频繁/.test(r.msg || "")) break;
+			}
+			if (r.code !== 200) throw new Error(r.msg || "code " + r.code);
+			const list = r.data?.list || [];
+			for (const v of list) works.push({
+				id: String(v.id), title: v.title, text: v.story, kind: "video",
+				time: Math.floor(Date.parse(String(v.createTime).replace(" ", "T") + "+08:00") / 1000),
+				views: v.viewNum || 0, likes: v.likeNum || 0, comments: v.commentNum || 0, favorites: v.collectNum || 0,
+			});
+			if (page >= (r.data?.totalPage || 1) || !list.length || works.at(-1).time < since) break;
+		}
+		// The platform shows no follower count.
+		return JSON.stringify({works, followers: -1});
+	}`, since)
+}
+
+func statsIqiyi(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://creator.iqiyi.com/", `async (since) => {
+		`+statsNum+`
+		const works = [];
+		for (let page = 1; page <= 10; page++) {
+			const r = await (await fetch("https://mp-api.iqiyi.com/video/api/1.0/upgc/mp/selfmedia/videos?pageSize=20&order=desc&orderBy=createTime&publishStatusSet=0,1,2&pageNo=" + page, {credentials: "include"})).json();
+			if (r.code !== 0 && r.code !== "A00000") throw new Error(r.msg || "code " + r.code);
+			const list = r.data?.result || [];
+			for (const v of list) works.push({
+				id: String(v.qipuId || v.fileId), title: v.displayName, kind: "video", url: v.pageUrl || v.playUrl || "",
+				time: Math.floor(Date.parse(String(v.publishTime || v.createTime).replace(" ", "T") + "+08:00") / 1000),
+				views: v.vvNum || 0, likes: v.upCount || 0, comments: v.commentCount || 0, shares: v.shareCount || 0, favorites: v.favCount || 0,
+			});
+			if (page >= (r.data?.totalPages || 1) || !list.length || works.at(-1).time < since) break;
+		}
+		const fans = await waitText(/关注\s*[\d,.]+万?\s*粉丝\s*([\d,.]+万?)/);
+		return JSON.stringify({works, followers: fans == null ? -1 : num(fans)});
+	}`, since)
+}
+
+func statsJuejin(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://juejin.cn/creator/home", `async (since) => {
+		const works = [];
+		let followers = -1;
+		for (let page = 1; page <= 10; page++) {
+			const r = await (await fetch("https://api.juejin.cn/content_api/v1/article/list_by_user?aid=2608", {method: "POST", credentials: "include", headers: {"content-type": "application/json"}, body: JSON.stringify({audit_status: null, keyword: "", page_size: 20, page_no: page})})).json();
+			if (r.err_no !== 0) throw new Error(r.err_msg || "err_no " + r.err_no);
+			const list = r.data || [];
+			for (const x of list) {
+				const a = x.article_info || {};
+				followers = x.author_user_info?.follower_count ?? followers;
+				works.push({
+					id: x.article_id, title: a.title, text: a.brief_content, kind: "article", url: "https://juejin.cn/post/" + x.article_id,
+					time: Number(a.ctime), views: a.view_count || 0, likes: a.digg_count || 0, comments: a.comment_count || 0, favorites: a.collect_count || 0,
+				});
+			}
+			if (list.length < 20 || works.at(-1).time < since) break;
+		}
+		return JSON.stringify({works, followers});
+	}`, since)
+}
+
+func statsYoutube(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://studio.youtube.com/", `async (since) => {
+		for (let i = 0; i < 20 && !/channel\/UC/.test(location.href); i++) await new Promise((r) => setTimeout(r, 500));
+		const ch = (location.href.match(/channel\/(UC[\w-]+)/) || [])[1];
+		if (!ch) throw new Error("没有读到 YouTube 频道 id");
+		// Studio's API takes the login's SAPISIDHASH, as Studio itself sends it.
+		const sap = document.cookie.split("; ").find((c) => c.startsWith("SAPISID=") || c.startsWith("__Secure-3PAPISID="));
+		if (!sap) throw new Error("没有读到 YouTube 的登录");
+		const call = async (path, body) => {
+			const ts = Math.floor(Date.now() / 1000);
+			const sum = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(ts + " " + sap.split("=")[1] + " " + location.origin));
+			const hash = [...new Uint8Array(sum)].map((x) => x.toString(16).padStart(2, "0")).join("");
+			const r = await fetch("/youtubei/v1/creator/" + path + "?alt=json&key=" + ytcfg.get("INNERTUBE_API_KEY"), {
+				method: "POST", headers: {"content-type": "application/json", authorization: "SAPISIDHASH " + ts + "_" + hash, "x-origin": location.origin, "x-goog-authuser": "0"},
+				body: JSON.stringify({context: ytcfg.get("INNERTUBE_CONTEXT"), ...body}),
+			});
+			const j = await r.json();
+			if (!r.ok) throw new Error(j.error?.message || "HTTP " + r.status);
+			return j;
+		};
+		const works = [];
+		let token = "";
+		for (let i = 0; i < 10; i++) {
+			const j = await call("list_creator_videos", {
+				filter: {and: {operands: [{channelIdIs: {value: ch}}, {videoOriginIs: {value: "VIDEO_ORIGIN_UPLOAD"}}]}}, order: "VIDEO_ORDER_DISPLAY_TIME_DESC", pageSize: 30,
+				mask: {videoId: true, title: true, timePublishedSeconds: true, timeCreatedSeconds: true, privacy: true, watchUrl: true, publicMetrics: {all: true}}, ...(token ? {pageToken: token} : {}),
+			});
+			for (const v of j.videos || []) {
+				// Drafts (an upload left in review) were never out.
+				if (v.privacy !== "VIDEO_PRIVACY_PUBLIC") continue;
+				const m = v.publicMetrics || {};
+				works.push({
+					id: v.videoId, title: v.title, kind: "video", url: v.watchUrl || "https://youtu.be/" + v.videoId,
+					time: Number(v.timePublishedSeconds || v.timeCreatedSeconds), views: Number(m.externalViewCount || 0), likes: Number(m.likeCount || 0), comments: Number(m.commentCount || 0),
+				});
+			}
+			token = j.nextPageToken;
+			if (!token || !works.length || works.at(-1).time < since) break;
+		}
+		const c = (await call("get_creator_channels", {channelIds: [ch], mask: {channelId: true, metric: {all: true}}})).channels?.[0];
+		return JSON.stringify({works, followers: c?.metric?.subscriberCount != null ? Number(c.metric.subscriberCount) : -1});
+	}`, since)
+}
+
+// statsCSDN reads the articles off the article manager's own requests:
+// its API wants a signature its script works out (a fetch of it gets 401).
+// It pages twenty at a time by its pager. The followers are on the home
+// page, read apart.
+func statsCSDN(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	type article struct {
+		ArticleID, Title, PostTime, Username string
+		ViewCount, CommentCount              string
+		DiggCount, CollectCount              int64
+	}
+	parse := func(bodies []string) []article {
+		var out []article
+		for _, s := range bodies {
+			var l struct {
+				Data struct{ List []article } `json:"data"`
+			}
+			if json.Unmarshal([]byte(s), &l) == nil {
+				out = append(out, l.Data.List...)
+			}
+		}
+		return out
+	}
+	const listURL = "/console/v1/article/list"
+	cst := time.FixedZone("CST", 8*3600)
+	at := func(s string) time.Time {
+		t, _ := time.ParseInLocation(time.DateTime, s, cst)
+		return t
+	}
+	got, err := capture(ctx, b, "https://mp.csdn.net/mp_blog/manage/article", []string{listURL},
+		`() => { const n = document.querySelector(".btn-next"); if (n && !n.disabled && n.getAttribute("aria-disabled") !== "true") n.click(); }`,
+		func(got map[string][]string) bool {
+			l := parse(got[listURL])
+			return len(l) > 0 && (at(l[len(l)-1].PostTime).Before(since) || len(l)%20 != 0)
+		})
+	if err != nil {
+		return nil, -1, err
+	}
+	if len(got[listURL]) == 0 {
+		return nil, -1, errors.New("文章管理页没有载入文章列表")
+	}
+	var works []stats.Work
+	seen := map[string]bool{}
+	for _, a := range parse(got[listURL]) {
+		if seen[a.ArticleID] {
+			continue
+		}
+		seen[a.ArticleID] = true
+		views, _ := strconv.ParseInt(a.ViewCount, 10, 64)
+		comments, _ := strconv.ParseInt(a.CommentCount, 10, 64)
+		works = append(works, jsWork{
+			ID: a.ArticleID, Title: a.Title, Kind: "article", URL: "https://blog.csdn.net/" + a.Username + "/article/details/" + a.ArticleID,
+			Time: at(a.PostTime).Unix(), Views: views, Likes: a.DiggCount, Comments: comments, Favorites: a.CollectCount,
+		}.work())
+	}
+	_, followers, err := evalStats(ctx, b, "https://mp.csdn.net/", `async () => {
+		`+statsNum+`
+		const fans = await waitText(/粉丝数\s*([\d,.]+万?)/);
+		return JSON.stringify({works: [], followers: fans == null ? -1 : num(fans)});
+	}`, since)
+	if err != nil {
+		followers = -1
+	}
+	return works, followers, nil
 }

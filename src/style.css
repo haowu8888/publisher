@@ -191,7 +191,7 @@ button.ghost.on { color: var(--accent); }
 .platforms { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
 /* A name stays on one line; the status pills go below it when the tile is
    too narrow for them, rather than squeezing a Chinese name into a column
-   or pushing a Latin one (CSDN, AcFun) past the border. */
+   or pushing a Latin one (CSDN, YouTube) past the border. */
 .plat {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px; border-radius: var(--radius-sm);
   border: 1px solid var(--line); cursor: pointer; user-select: none;
@@ -475,7 +475,7 @@ button.more { width: 100%; margin-top: 10px; }
 .r-src .n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .r-src .r { font-size: 11.5px; color: var(--muted); }
 .r-src .st { grid-column: 2 / 4; font-size: 11.5px; }
-.r-extra { display: grid; grid-template-columns: 1fr 2fr 0.7fr auto auto auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.r-extra { display: grid; grid-template-columns: 1fr 2fr 0.7fr auto auto auto auto; gap: 8px; align-items: center; margin-bottom: 8px; }
 .r-savebar { position: sticky; bottom: 0; display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 16px;
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; box-shadow: 0 -2px 12px rgb(0 0 0 / 0.06); }
 .report .stat-cards { margin: 6px 0 10px; }
@@ -498,3 +498,9 @@ button.more { width: 100%; margin-top: 10px; }
 .spark .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .spark .area { fill: color-mix(in srgb, var(--accent) 14%, transparent); }
 .spark .end { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+
+/* The radar's run: what it waits on, on hover. */
+.r-status { position: relative; }
+.r-status.has { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.r-pop { display: none; position: absolute; top: 100%; left: 0; z-index: 30; margin-top: 6px; min-width: 260px; max-width: 420px; padding: 8px 10px; border-radius: 8px; background: light-dark(#ffffff, #1a1d24); border: 1px solid var(--line); box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); color: var(--text); font-size: 12px; line-height: 1.6; flex-direction: column; text-decoration: none; }
+.r-status.has:hover .r-pop { display: flex; }

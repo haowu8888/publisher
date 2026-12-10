@@ -128,7 +128,7 @@ func (s Settings) Accounts() []string {
 // the user's own.
 func (s Settings) Read() []Source {
 	var out []Source
-	for _, x := range append(slices.Clone(Sources), XSource(s.Accounts())) {
+	for _, x := range append(slices.Clone(Sources), XSources(s.Accounts())...) {
 		if !slices.Contains(s.Off, x.ID) {
 			out = append(out, x)
 		}
@@ -143,7 +143,10 @@ func (s Settings) Read() []Source {
 var (
 	clock   = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
 	webAddr = regexp.MustCompile(`^https?://\S+$`)
-	xName   = regexp.MustCompile(`^\w{1,15}$`)
+	// hasScheme is an address starting with its scheme ("javascript:");
+	// one without (rsshub.app/…) is taken as https.
+	hasScheme = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:`)
+	xName     = regexp.MustCompile(`^\w{1,15}$`)
 )
 
 // Merge takes the page's settings into old: a model whose key comes empty
@@ -202,10 +205,21 @@ func Merge(old, in Settings) (Settings, error) {
 	if !slices.Contains([]int{1, 2, 3, 4, 6, 8, 12}, s.RunEveryHours) {
 		return old, errors.New("抓取间隔只能是 1、2、3、4、6、8、12 小时")
 	}
+	extra := []Source{}
 	for i, x := range s.Extra {
-		x.URL = strings.TrimSpace(x.URL)
+		x.URL, x.Name = strings.TrimSpace(x.URL), strings.TrimSpace(x.Name)
+		if x.URL == "" && x.Name == "" {
+			continue
+		}
+		if x.URL != "" && !hasScheme.MatchString(x.URL) {
+			x.URL = "https://" + x.URL
+		}
 		if !webAddr.MatchString(x.URL) {
-			return old, fmt.Errorf("自定义信息源「%s」的地址不是网址", x.Name)
+			name := x.Name
+			if name == "" {
+				name = fmt.Sprintf("第 %d 个", i+1)
+			}
+			return old, fmt.Errorf("自加信息源「%s」的地址要填 RSS / Atom 的网址（http:// 或 https:// 开头）", name)
 		}
 		if x.ID == "" {
 			x.ID = fmt.Sprintf("own%d%d", time.Now().UnixNano()%1e9, i)
@@ -213,9 +227,10 @@ func Merge(old, in Settings) (Settings, error) {
 		if x.Name == "" {
 			x.Name = x.URL
 		}
-		x.Group, x.Own, x.Browser, x.Kind = "自加", true, false, ""
-		s.Extra[i] = x
+		x.Group, x.Own, x.Kind, x.Feed = "自加", true, "", ""
+		extra = append(extra, x)
 	}
+	s.Extra = extra
 	var accounts []string
 	for _, a := range s.XAccounts {
 		a = strings.TrimPrefix(strings.TrimSpace(a), "@")
