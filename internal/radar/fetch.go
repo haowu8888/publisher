@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -224,13 +225,9 @@ const grab = () => {
   }
 };
 // X answers a search made too often with "出错了。请尝试重新加载。" and a
-// 重试 button: try it twice, then say so.
+// 重试 button. Trying again only adds to the count: say so and stop.
 const failing = () => /出错了。请尝试重新加载|Something went wrong/.test(document.body.innerText) && !document.querySelector('article[data-testid="tweet"]');
-for (let i = 0; i < 2 && failing(); i++) {
-  const b = [...document.querySelectorAll('button,[role=button]')].find((e) => /^(重试|Retry)$/.test(e.innerText.trim()));
-  if (b) b.click();
-  await new Promise((r) => setTimeout(r, 5000));
-}
+await new Promise((r) => setTimeout(r, 3000));
 if (failing()) throw new Error("X 搜索出错：多半是搜得太频繁被 X 限流，过一阵会恢复");
 for (let i = 0; i < 6; i++) {
   grab();
@@ -242,26 +239,54 @@ if (!seen.size && /login|i\/flow/.test(location.href)) throw new Error("X 没有
 if (!seen.size && failing()) throw new Error("X 搜索出错：多半是搜得太频繁被 X 限流，过一阵会恢复");
 return JSON.stringify([...seen.values()]);`
 
+// ErrXLimited is X refusing searches for having been asked too often.
+var ErrXLimited = errors.New("X 搜索被限流")
+
+// xRest is how long X is left alone once it refuses a search: its limit
+// lifts after a while, and every search before that only extends it.
+const xRest = time.Hour
+
 // Fetcher reads a source: through the browser when it needs one.
 func Fetcher(b *Browser) func(ctx context.Context, s Source) (string, error) {
+	var mu sync.Mutex
+	var xUntil time.Time
 	return func(ctx context.Context, s Source) (string, error) {
-		if !s.Browser {
-			return FetchPage(ctx, s.URL)
-		}
-		if b == nil {
-			return "", errors.New("没找到 agent-browser-cli，读不了需要浏览器的源")
-		}
 		if s.Kind == "x" {
-			return b.Read(ctx, s.URL, XScript)
-		}
-		// A feed of the user's own read through the browser (one behind
-		// Cloudflare, as Linux.do's) is fetched from its site's home page.
-		page, feed := s.URL, s.Feed
-		if feed == "" {
-			if u, err := neturl.Parse(s.URL); err == nil {
-				page, feed = u.Scheme+"://"+u.Host+"/", s.URL
+			mu.Lock()
+			until := xUntil
+			mu.Unlock()
+			if time.Now().Before(until) {
+				return "", fmt.Errorf("%w（搜得太频繁），%s 之前不再搜", ErrXLimited, until.Format("15:04"))
 			}
 		}
-		return b.Read(ctx, page, FetchInPage(feed))
+		body, err := fetchSource(ctx, b, s)
+		if err != nil && s.Kind == "x" && strings.Contains(err.Error(), "限流") {
+			mu.Lock()
+			xUntil = time.Now().Add(xRest)
+			mu.Unlock()
+			return "", fmt.Errorf("%w（搜得太频繁），%s 之前不再搜", ErrXLimited, xUntil.Format("15:04"))
+		}
+		return body, err
 	}
+}
+
+func fetchSource(ctx context.Context, b *Browser, s Source) (string, error) {
+	if !s.Browser {
+		return FetchPage(ctx, s.URL)
+	}
+	if b == nil {
+		return "", errors.New("没找到 agent-browser-cli，读不了需要浏览器的源")
+	}
+	if s.Kind == "x" {
+		return b.Read(ctx, s.URL, XScript)
+	}
+	// A feed of the user's own read through the browser (one behind
+	// Cloudflare, as Linux.do's) is fetched from its site's home page.
+	page, feed := s.URL, s.Feed
+	if feed == "" {
+		if u, err := neturl.Parse(s.URL); err == nil {
+			page, feed = u.Scheme+"://"+u.Host+"/", s.URL
+		}
+	}
+	return b.Read(ctx, page, FetchInPage(feed))
 }

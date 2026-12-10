@@ -108,12 +108,13 @@ var XAccounts = []string{
 }
 
 // xChunk is how many accounts one X search takes: its results page shows
-// the latest few dozen posts, which a few busy accounts would fill alone.
-const xChunk = 10
+// the latest few dozen posts, which a few busy accounts would fill alone;
+// and each search counts against X's limit.
+const xChunk = 15
 
 // XSources are X's sources for accounts: searches for their latest posts
-// (from the companies and people themselves, so first-hand), ten accounts
-// each, with ids x, x2, x3…; and X 热帖, the most liked posts about AI of
+// (from the companies and people themselves, so first-hand), fifteen
+// accounts each, with ids x, x2, x3…; and X 热帖, the most liked posts about AI of
 // the last two days, from anyone.
 func XSources(accounts []string) []Source {
 	var out []Source

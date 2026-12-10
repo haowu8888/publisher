@@ -247,7 +247,7 @@ func (r *Radar) crawl(ctx context.Context, now time.Time) {
 // now and then), and takes in its fresh stories.
 func (r *Radar) read(ctx context.Context, s Source, now time.Time) (failed bool) {
 	body, err := r.fetch(ctx, s)
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrXLimited) {
 		select {
 		case <-time.After(3 * time.Second):
 		case <-ctx.Done():

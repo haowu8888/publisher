@@ -29,9 +29,7 @@ var ShowView = mygo.NewEvent[string]("showView")
 var showWindow func()
 
 // radarAddr is where the radar's HTTP API listens: the writing skills (in
-// a container, through radar.haowu.fun, which the old server proxies here
-// over Tailscale) and the toolbox use it. The firewall lets only the
-// Tailscale network in.
+// a container, at host.docker.internal:14180) and the toolbox use it.
 const radarAddr = ":14180"
 
 // Radar is the 选题 and 周报 pages and the radar's settings: the topic
@@ -196,9 +194,9 @@ func (x *Radar) OpenLink(link string) error { return mygo.Shell.OpenExternal(lin
 // before. A computer asleep at those times catches up on waking: it looks
 // each minute.
 func (x *Radar) schedule() {
+	// A run is due by the interval below, not by the app starting: a day of
+	// restarts (rebuilds) searched X into its rate limit.
 	time.Sleep(30 * time.Second)
-	x.r.Run(context.Background(), time.Now())
-	x.changed()
 	for range time.Tick(time.Minute) {
 		now := time.Now()
 		s := x.r.Settings()
