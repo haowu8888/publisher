@@ -1,10 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -59,38 +55,5 @@ func TestGroupWorks(t *testing.T) {
 	}
 	if g := groups[0]; len(g.Works) != 3 || g.Title != "AI 日报：黄仁勋 138 次「不记得」，ChatGPT 广告 30 亿只算一天！" {
 		t.Fatalf("first group = %+v", g)
-	}
-}
-
-func TestPush(t *testing.T) {
-	var got struct {
-		Platforms []PlatformStats `json:"platforms"`
-		Groups    []WorkGroup     `json:"groups"`
-	}
-	var auth string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth = r.Header.Get("Authorization")
-		if r.URL.Path != "/api/push" || auth != "Bearer tok" {
-			w.WriteHeader(http.StatusUnauthorized)
-			w.Write([]byte(`{"error":"推送令牌不对"}`))
-			return
-		}
-		json.NewDecoder(r.Body).Decode(&got)
-	}))
-	defer srv.Close()
-	info := StatsInfo{Platforms: []PlatformStats{{ID: "douyin", Name: "抖音"}}, Groups: []WorkGroup{{Title: "t", Works: map[string]stats.Work{}}}}
-
-	if err := push(store.Radar{URL: srv.URL + "/", Token: "tok"}, info); err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Platforms) != 1 || got.Platforms[0].Name != "抖音" || len(got.Groups) != 1 {
-		t.Fatalf("pushed %+v", got)
-	}
-	if err := push(store.Radar{URL: srv.URL, Token: "bad"}, info); err == nil || !strings.Contains(err.Error(), "推送令牌不对") {
-		t.Fatalf("bad token: %v", err)
-	}
-	// No site set: nothing to do.
-	if err := push(store.Radar{}, info); err != nil {
-		t.Fatal(err)
 	}
 }

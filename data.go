@@ -1,13 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +12,7 @@ import (
 
 	"publisher/internal/browser"
 	"publisher/internal/platforms"
+	"publisher/internal/radar"
 	"publisher/internal/stats"
 	"publisher/internal/store"
 
@@ -53,11 +50,9 @@ type Data struct {
 	running bool
 	// platform is the one being read, for the page to show.
 	platform string
-	// pushedAt and pushErr are how the last push to the radar went;
-	// unpushed is set while a read has not reached it.
-	pushedAt time.Time
-	pushErr  string
-	unpushed bool
+	// onRead hears of each read's end, for the radar to judge topics by
+	// the works' latest numbers.
+	onRead func()
 }
 
 // StatsInfo is what the 数据 page shows.
@@ -72,11 +67,8 @@ type StatsInfo struct {
 	Groups []WorkGroup `json:"groups"`
 	// Auto is whether the app reads the stats by itself.
 	Auto bool `json:"auto"`
-	// Radar is the 创作雷达 site the stats go to, if any, and how the last
-	// push went.
-	Radar    string    `json:"radar,omitempty"`
-	PushedAt time.Time `json:"pushedAt"`
-	PushErr  string    `json:"pushErr,omitempty"`
+	// Daily are the platforms' gains by local date, of the last 30 days.
+	Daily map[string]map[string]stats.Gain `json:"daily"`
 }
 
 // WorkGroup is one video or article as it went out to the platforms: the
@@ -115,10 +107,7 @@ func (d *Data) Info() StatsInfo {
 	data := d.stats.Data()
 	d.mu.Lock()
 	st := d.store.Settings()
-	info := StatsInfo{
-		Running: d.running, Platform: d.platform, LastRun: data.LastRun, Auto: !st.NoStats,
-		Radar: st.Radar.URL, PushedAt: d.pushedAt, PushErr: d.pushErr,
-	}
+	info := StatsInfo{Running: d.running, Platform: d.platform, LastRun: data.LastRun, Auto: !st.NoStats, Daily: map[string]map[string]stats.Gain{}}
 	d.mu.Unlock()
 	for _, p := range platforms.All {
 		if p.Stats == nil {
@@ -139,7 +128,75 @@ func (d *Data) Info() StatsInfo {
 		}
 	}
 	info.Groups = groupWorks(works, d.store.Materials())
+	since := time.Now().AddDate(0, 0, -30).Format(time.DateOnly)
+	for p, days := range data.Daily {
+		for date, g := range days {
+			if date > since {
+				if info.Daily[p] == nil {
+					info.Daily[p] = map[string]stats.Gain{}
+				}
+				info.Daily[p][date] = g
+			}
+		}
+	}
 	return info
+}
+
+// weekData is what the radar's weekly review is made of.
+func (d *Data) weekData() radar.WeekData {
+	data := d.stats.Data()
+	w := radar.WeekData{Names: map[string]string{}, Daily: data.Daily, Followers: data.Followers}
+	for _, p := range platforms.All {
+		if p.Stats != nil {
+			w.Names[p.ID] = p.Name
+		}
+	}
+	for _, g := range groupWorks(stats.Sorted(data.Works), d.store.Materials()) {
+		ww := radar.WeekWork{Title: g.Title, Video: g.Kind == string(store.KindVideo), PublishedAt: g.PublishedAt, Gains: map[string]int64{}}
+		for _, x := range g.Works {
+			ww.Views += x.Metrics.Views
+			for day, v := range x.Gains {
+				ww.Gains[day] += v
+			}
+		}
+		w.Works = append(w.Works, ww)
+	}
+	return w
+}
+
+// performance is how the works published 3 to 30 days ago did, for the
+// radar to learn what plays on the account.
+func (d *Data) performance() []radar.Perf {
+	data := d.stats.Data()
+	now := time.Now()
+	var out []radar.Perf
+	for _, g := range groupWorks(stats.Sorted(data.Works), d.store.Materials()) {
+		age := now.Sub(g.PublishedAt)
+		if age < 3*24*time.Hour || age > 30*24*time.Hour {
+			continue
+		}
+		p := radar.Perf{Title: g.Title, Video: g.Kind == string(store.KindVideo)}
+		for _, x := range g.Works {
+			p.Views += x.Metrics.Views
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// made lists what was made lately, for the radar to leave out topics
+// already done: the materials imported in the last week, published or
+// not, and the works published in the last five days.
+func (d *Data) made() []string {
+	now := time.Now()
+	out := madeTitles(d.store.Materials(), now)
+	data := d.stats.Data()
+	for _, g := range groupWorks(stats.Sorted(data.Works), d.store.Materials()) {
+		if now.Sub(g.PublishedAt) <= 5*24*time.Hour && !slices.Contains(out, g.Title) {
+			out = append(out, g.Title)
+		}
+	}
+	return out
 }
 
 // groupWindow is how far apart the platforms' times of one video or
@@ -230,12 +287,6 @@ func (d *Data) afterTasks() {
 func (d *Data) watch() {
 	for {
 		time.Sleep(30 * time.Minute)
-		d.mu.Lock()
-		retry := d.unpushed && !d.running
-		d.mu.Unlock()
-		if retry {
-			d.Push()
-		}
 		if d.store.Settings().NoStats || time.Since(d.stats.LastRun()) < statsDaily || d.tasksBusy() {
 			continue
 		}
@@ -277,9 +328,11 @@ func (d *Data) collect(ctx context.Context) {
 	defer func() {
 		d.mu.Lock()
 		d.running, d.platform = false, ""
-		d.unpushed = true
 		d.mu.Unlock()
-		d.Push()
+		StatsUpdated.Broadcast(d.Info())
+		if d.onRead != nil {
+			d.onRead()
+		}
 	}()
 	since := time.Now().Add(-statsSince)
 	for _, p := range platforms.All {
@@ -369,64 +422,17 @@ func (d *Data) rematch() {
 	}
 }
 
-// pushTimeout bounds a push to the radar, which may be slow to reach.
-const pushTimeout = 30 * time.Second
+// madeDays is how far back the materials imported count as made, for the
+// radar to leave out topics already done, published or not.
+const madeDays = 7
 
-// Push sends the stats to the 创作雷达 site set in the settings, if any;
-// the page hears how it went through statsUpdated. A push that fails is
-// tried again by watch, and by the next read.
-func (d *Data) Push() error {
-	r := d.store.Settings().Radar
-	err := push(r, d.Info())
-	d.mu.Lock()
-	switch {
-	case r.URL == "":
-		d.pushErr = ""
-	case err != nil:
-		d.pushErr = err.Error()
-		log.Println("radar:", err)
-	default:
-		d.pushedAt, d.pushErr, d.unpushed = time.Now(), "", false
-	}
-	d.mu.Unlock()
-	StatsUpdated.Broadcast(d.Info())
-	return err
-}
-
-func push(r store.Radar, info StatsInfo) error {
-	if r.URL == "" {
-		return nil
-	}
-	body, err := json.Marshal(struct {
-		LastRun   time.Time       `json:"lastRun"`
-		Platforms []PlatformStats `json:"platforms"`
-		Groups    []WorkGroup     `json:"groups"`
-	}{info.LastRun, info.Platforms, info.Groups})
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(r.URL, "/")+"/api/push", bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("创作雷达地址不对：%w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+r.Token)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("连不上创作雷达：%w", err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		var e struct {
-			Error string `json:"error"`
+// madeTitles lists the titles of the materials imported lately.
+func madeTitles(materials []store.Material, now time.Time) []string {
+	out := []string{}
+	for _, m := range materials {
+		if now.Sub(m.CreatedAt) <= madeDays*24*time.Hour {
+			out = append(out, m.Title)
 		}
-		json.NewDecoder(res.Body).Decode(&e)
-		if e.Error == "" {
-			e.Error = res.Status
-		}
-		return fmt.Errorf("创作雷达拒绝了推送：%s", e.Error)
 	}
-	return nil
+	return out
 }

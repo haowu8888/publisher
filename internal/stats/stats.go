@@ -48,7 +48,26 @@ type Work struct {
 	// Marks are the counts at set ages after publishing, by Mark name, so
 	// works published at different times compare alike.
 	Marks map[string]Metrics `json:"marks,omitempty"`
+	// Gains are the views the work gained each local day, "2006-01-02", of
+	// the last GainDays, for the weekly review.
+	Gains map[string]int64 `json:"gains,omitempty"`
 }
+
+// Gain is what a platform's works gained in a day: the sums of how much
+// each work's counts rose since the read before.
+type Gain struct {
+	Views    int64 `json:"views"`
+	Likes    int64 `json:"likes"`
+	Comments int64 `json:"comments"`
+}
+
+// GainDays is how long a work keeps its gains by day.
+const GainDays = 40
+
+// freshAge is how young a work first read may be for all its counts to
+// count as gained; an older one first read (as when the stats began) only
+// sets the base.
+const freshAge = 3 * day
 
 // Key identifies w among all platforms' works.
 func (w *Work) Key() string { return w.Platform + "/" + w.ID }
@@ -86,7 +105,9 @@ type Data struct {
 	// Followers are each platform's follower counts by local date,
 	// "2006-01-02", the last read of the day.
 	Followers map[string]map[string]int64 `json:"followers"`
-	Runs      map[string]Run              `json:"runs"`
+	// Daily is each platform's gains by local date.
+	Daily map[string]map[string]Gain `json:"daily"`
+	Runs  map[string]Run             `json:"runs"`
 	// LastRun is when stats were last read from any platform.
 	LastRun time.Time `json:"lastRun"`
 }
@@ -122,6 +143,9 @@ func Open(path string) (*Store, error) {
 	if s.d.Runs == nil {
 		s.d.Runs = map[string]Run{}
 	}
+	if s.d.Daily == nil {
+		s.d.Daily = map[string]map[string]Gain{}
+	}
 	return s, nil
 }
 
@@ -131,11 +155,39 @@ func Open(path string) (*Store, error) {
 func (s *Store) Record(platform string, works []Work, followers int64, now time.Time, match func(Work) string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	today := now.Format(time.DateOnly)
+	// The platform's very first read only sets the base.
+	first := true
+	for _, w := range s.d.Works {
+		if w.Platform == platform {
+			first = false
+			break
+		}
+	}
+	var gain Gain
 	for _, w := range works {
 		w.Platform = platform
 		old := s.d.Works[w.Key()]
+		var g Metrics
 		if old != nil {
-			w.MaterialID, w.Marks = old.MaterialID, old.Marks
+			w.MaterialID, w.Marks, w.Gains = old.MaterialID, old.Marks, old.Gains
+			g = Metrics{Views: max(0, w.Metrics.Views-old.Metrics.Views), Likes: max(0, w.Metrics.Likes-old.Metrics.Likes), Comments: max(0, w.Metrics.Comments-old.Metrics.Comments)}
+		} else if !first && now.Sub(w.PublishedAt) <= freshAge {
+			g = w.Metrics
+		}
+		gain.Views += g.Views
+		gain.Likes += g.Likes
+		gain.Comments += g.Comments
+		if g.Views > 0 {
+			if w.Gains == nil {
+				w.Gains = map[string]int64{}
+			}
+			w.Gains[today] += g.Views
+		}
+		for d := range w.Gains {
+			if t, err := time.ParseInLocation(time.DateOnly, d, now.Location()); err == nil && now.Sub(t) > GainDays*day {
+				delete(w.Gains, d)
+			}
 		}
 		if w.MaterialID == "" && match != nil {
 			w.MaterialID = match(w)
@@ -151,6 +203,13 @@ func (s *Store) Record(platform string, works []Work, followers int64, now time.
 			}
 		}
 		s.d.Works[w.Key()] = &w
+	}
+	if gain != (Gain{}) {
+		if s.d.Daily[platform] == nil {
+			s.d.Daily[platform] = map[string]Gain{}
+		}
+		g := s.d.Daily[platform][today]
+		s.d.Daily[platform][today] = Gain{Views: g.Views + gain.Views, Likes: g.Likes + gain.Likes, Comments: g.Comments + gain.Comments}
 	}
 	if followers >= 0 {
 		if s.d.Followers[platform] == nil {
@@ -206,7 +265,12 @@ func (s *Store) Data() Data {
 	for k, w := range s.d.Works {
 		c := *w
 		c.Marks = maps.Clone(w.Marks)
+		c.Gains = maps.Clone(w.Gains)
 		d.Works[k] = &c
+	}
+	d.Daily = make(map[string]map[string]Gain, len(s.d.Daily))
+	for p, g := range s.d.Daily {
+		d.Daily[p] = maps.Clone(g)
 	}
 	for p, f := range s.d.Followers {
 		d.Followers[p] = maps.Clone(f)

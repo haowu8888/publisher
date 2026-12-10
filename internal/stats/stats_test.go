@@ -48,3 +48,34 @@ func TestRecordMarks(t *testing.T) {
 		t.Fatalf("followers = %v", d.Followers)
 	}
 }
+
+func TestDailyGains(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "stats.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.Local)
+	old := Work{ID: "old", PublishedAt: at.AddDate(0, 0, -20), Metrics: Metrics{Views: 1000}}
+	read := func(now time.Time, works ...Work) {
+		if err := s.Record("p", works, -1, now, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The first read sets the base.
+	read(at, old)
+	old.Metrics.Views = 1030
+	fresh := Work{ID: "new", PublishedAt: at.Add(time.Hour), Metrics: Metrics{Views: 50, Likes: 2}}
+	read(at.Add(3*time.Hour), old, fresh)
+	fresh.Metrics.Views = 80
+	read(at.Add(16*time.Hour), old, fresh) // the next day
+	d := s.Data()
+	if g := d.Daily["p"]["2026-12-09"]; g.Views != 80 || g.Likes != 2 {
+		t.Fatalf("12-09 = %+v", g)
+	}
+	if g := d.Daily["p"]["2026-12-10"]; g.Views != 30 {
+		t.Fatalf("12-10 = %+v", g)
+	}
+	if g := d.Works["p/new"].Gains; g["2026-12-09"] != 50 || g["2026-12-10"] != 30 {
+		t.Fatalf("gains = %v", g)
+	}
+}

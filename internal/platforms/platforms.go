@@ -303,6 +303,7 @@ var All = []*Platform{
 		CookieDomains: []string{"baidu.com"},
 		Check:         checkBaijiahao,
 		Publish:       publishBaijiahao,
+		Stats:         statsBaijiahao,
 		Limits:        map[string]Limits{"video": bjhVideoLimits, "article": bjhArticleLimits},
 	},
 	{
@@ -311,6 +312,7 @@ var All = []*Platform{
 		Cookie:  "sessionid", CookieDomain: "toutiao.com",
 		CookieDomains: []string{"toutiao.com"},
 		Publish:       publishToutiao,
+		Stats:         statsToutiao,
 		Limits:        map[string]Limits{"article": ttPostLimits},
 	},
 	{
@@ -319,6 +321,7 @@ var All = []*Platform{
 		Cookie:  "SUB", CookieDomain: "weibo.com",
 		CookieDomains: []string{"weibo.com", "sina.com.cn"},
 		Publish:       publishWeibo,
+		Stats:         statsWeibo,
 		Limits:        map[string]Limits{"video": wbVideoLimits, "article": wbArticleLimits},
 	},
 	{
@@ -340,6 +343,7 @@ var All = []*Platform{
 		CookieDomains: []string{"om.qq.com"},
 		Check:         checkQie,
 		Publish:       publishQie,
+		Stats:         statsQie,
 		Limits:        map[string]Limits{"video": qieVideoLimits, "article": qieLimits},
 	},
 	{
@@ -388,6 +392,7 @@ var All = []*Platform{
 		Cookie:  "z_c0", CookieDomain: "zhihu.com",
 		CookieDomains: []string{"zhihu.com"},
 		Publish:       publishZhihu,
+		Stats:         statsZhihu,
 		Limits:        map[string]Limits{"video": zhihuVideoLimits, "article": zhihuArticleLimits},
 	},
 	{
@@ -400,6 +405,7 @@ var All = []*Platform{
 		CookieDomains: []string{"163.com"},
 		KeepSession:   true,
 		Publish:       publishNetease,
+		Stats:         statsNetease,
 		Check:         checkNetease,
 		Limits:        map[string]Limits{"video": neteaseLimits, "article": neteaseLimits},
 	},

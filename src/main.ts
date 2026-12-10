@@ -5,8 +5,10 @@
 import { onFileDrop } from "mygo-runtime";
 import { Accounts, Data, Library, Publisher, Scheduler, Settings, Updates, events } from "./mygo";
 import type { AccountInfo, FolderInfo, Material, PendingMaterial, ScheduleInfo, SettingsInfo, StatsInfo, SyncInfo, Task, UpdateState, Work } from "./mygo";
+import { initRadar, loadRadar, loadReports, radarClick, radarInput, reportsPage, takeRadar, topicsPage } from "./radar";
+import { count, days, drawBars, signed, spark } from "./chart";
 
-type View = "library" | "accounts" | "tasks" | "schedule" | "data" | "settings";
+type View = "library" | "accounts" | "tasks" | "schedule" | "topics" | "data" | "reports" | "settings";
 
 const state = {
   view: "library" as View,
@@ -131,6 +133,8 @@ function setView(v: View) {
   // The pending list snapshots titles and platforms; edits since then would show stale.
   if (v === "schedule") refreshSchedule();
   if (v === "data" || v === "settings") refreshStats();
+  if (v === "topics") void attempt(loadRadar).then(() => state.view === "topics" && render());
+  if (v === "reports") void attempt(loadReports).then(() => state.view === "reports" && render());
   // New files may have landed in the sync folders.
   if (v === "library") refreshFolders();
 }
@@ -152,10 +156,13 @@ function render() {
   else if (state.view === "schedule") renderSchedule();
   else if (state.view === "settings") renderSettings();
   else if (state.view === "data") renderData();
+  else if (state.view === "topics") view.innerHTML = topicsPage();
+  else if (state.view === "reports") view.innerHTML = reportsPage();
   else renderTasks();
   renderedView = state.view;
   const again = view.querySelector<HTMLElement>(".view-body");
   if (again) again.scrollTop = top;
+  if (state.view === "data") drawDaily();
   renderBadge();
 }
 
@@ -235,6 +242,7 @@ function renderLibrary() {
       <h2>素材库</h2>
       <span class="muted">可直接把视频/Markdown 文件拖进窗口</span>
       <button class="ghost" data-act="delete-published">清理已发布</button>
+      <button class="ghost" data-act="delete-all">全部删除</button>
       <span id="folder-btns" class="row">${folderButtons()}</span>
       <button data-act="import-video">导入视频</button>
       <button data-act="import-article">导入文章</button>
@@ -1081,21 +1089,10 @@ events.scheduleRan.on(async (sc) => {
 
 // ---- Data ----
 
-// count shows a count the way the platforms do: 1.2万 past ten thousand.
-const count = (n: number) => (n >= 10000 ? `${(n / 10000).toFixed(n >= 100000 ? 0 : 1)}万` : String(n));
-
 async function refreshStats() {
   state.stats = await Data.info();
   if (state.view === "data" || state.view === "settings") render();
   renderStatsBadge();
-}
-
-// radarStatus says how the last push to the radar went.
-function radarStatus() {
-  const info = state.stats;
-  if (!info?.radar) return "还没设置创作雷达地址";
-  if (info.pushErr) return `推送失败：${info.pushErr}`;
-  return new Date(info.pushedAt).getFullYear() > 2000 ? `上次推送 ${whenText(info.pushedAt)}` : "这次启动后还没推送过";
 }
 
 function renderStatsBadge() {
@@ -1139,7 +1136,7 @@ function platformCard(p: StatsInfo["platforms"][number]) {
       : `<small class="muted">${esc(whenText(run.at))} · ${run.works} 条</small>`;
   return `<div class="stat-card">
     <div class="stat-name">${esc(p.name)}</div>
-    <div class="stat-num">${now ? count(now.count) : "—"}<small> 粉丝</small></div>
+    <div class="stat-num">${now ? count(now.count) : "—"}<small> 粉丝</small>${spark(f, p.name)}</div>
     <div class="stat-delta ${delta && delta > 0 ? "up" : ""}">${delta === undefined ? "&nbsp;" : `${delta >= 0 ? "+" : ""}${delta} <small class="muted">${weekAgo ? "近 7 天" : `自 ${base!.date.slice(5)}`}</small>`}</div>
     <div class="stat-run">${status}</div>
   </div>`;
@@ -1152,7 +1149,6 @@ function renderData() {
       <span class="muted"><small>${
         info?.running ? `正在读取${info.platform ? `：${esc(info.platform)}` : ""}…` : info && new Date(info.lastRun).getFullYear() > 2000 ? `上次读取 ${esc(whenText(info.lastRun))}` : ""
       }</small></span>
-      ${info?.radar ? `<span class="${info.pushErr ? "err" : "muted"}" title="${esc(info.radar)}"><small>${esc(radarStatus())}</small></span>` : ""}
       <button data-act="collect" ${info?.running ? "disabled" : ""} title="打开自动化浏览器，逐个读取各平台的作品数据和粉丝数，约一两分钟">立即读取</button></div>`;
   if (!info) return void (view.innerHTML = head);
   const cols = info.platforms.filter((p) => state.accounts.find((a) => a.id === p.id)?.kinds.includes(kind));
@@ -1169,6 +1165,7 @@ function renderData() {
         <div class="stat-cards">${info.platforms.map(platformCard).join("")}</div>
         ${info.auto ? "" : `<div class="muted"><small>自动读取已在设置里关闭，只在点「立即读取」时读。</small></div>`}
       </div>
+      ${dailySection(info)}
       <div class="section">
         <div class="data-bar">
           <div class="kind-tabs inline">${tab("video", "视频")}${tab("article", "文章")}</div>
@@ -1194,6 +1191,30 @@ function renderData() {
     </div>`;
 }
 
+// dailySection is the KPIs and the chart of each day's new views.
+function dailySection(info: StatsInfo) {
+  const month = days(info.daily ?? {}, 30);
+  const yesterday = month.at(-2)!;
+  const week = month.slice(-7).reduce((t, d) => t + d.views, 0);
+  const any = month.some((d) => d.views > 0);
+  const fans = info.platforms.reduce((n, p) => n + (p.followers.at(-1)?.count ?? 0), 0);
+  return `<div class="section">
+    <div class="stat-cards kpis">
+      <div class="stat-card"><div class="stat-name">总粉丝</div><div class="stat-num">${count(fans)}</div><div class="stat-delta">${info.platforms.length} 个平台</div></div>
+      <div class="stat-card"><div class="stat-name">昨日新增播放</div><div class="stat-num">${any ? count(yesterday.views) : "—"}</div><div class="stat-delta">${esc(yesterday.date.slice(5))}</div></div>
+      <div class="stat-card"><div class="stat-name">近 7 天新增播放</div><div class="stat-num">${any ? count(week) : "—"}</div><div class="stat-delta">含今天</div></div>
+    </div>
+    <h3>每日新增播放 <small class="muted">近 30 天，全部平台，按读取时间计入当天</small></h3>
+    ${any ? `<div class="chart" id="daily-chart"></div>` : `<p class="muted"><small>每次读取后和上一次比，算出各作品新增的播放；读取两次以上就有了。</small></p>`}
+  </div>`;
+}
+
+// drawDaily draws the chart once the page is in place.
+function drawDaily() {
+  const box = document.querySelector<HTMLElement>("#daily-chart");
+  if (box && state.stats) drawBars(box, days(state.stats.daily ?? {}, 30), Object.fromEntries(state.stats.platforms.map((p) => [p.id, p.name])));
+}
+
 events.statsUpdated.on((info) => {
   const was = state.stats?.running;
   state.stats = info;
@@ -1202,11 +1223,17 @@ events.statsUpdated.on((info) => {
     toast(failed.length ? `数据读取完成，${failed.map((p) => p.name).join("、")}失败` : "数据读取完成", failed.length > 0);
   }
   if (state.view === "data") render();
-  else if (state.view === "settings") {
-    const el = document.querySelector('[data-act="radar-push"]')?.closest(".setting")?.querySelector("small");
-    if (el) el.textContent = radarStatus();
-  }
   renderStatsBadge();
+});
+
+// The toolbox's reminder asks for the day's topics.
+events.showView.on(async (v) => {
+  if (await keepEdits()) setView(v as View);
+});
+
+events.radarUpdated.on((info) => {
+  takeRadar(info);
+  if (state.view === "topics") render();
 });
 
 // ---- Settings ----
@@ -1423,16 +1450,6 @@ function renderSettings() {
       <div class="section">
         <h3>作品数据</h3>
         ${check("stats", !st.noStats, "自动读取作品数据", "定时发布的任务跑完后（最多每三小时一次）顺便读取各平台的播放、点赞和粉丝数；一天都没读过时自己打开浏览器读一次。在「数据」页查看")}
-        <label class="setting">
-          <span class="label"><strong>创作雷达地址</strong><small>每次读完数据推送到这个网站，手机上也能看；留空不推送</small></span>
-          <input type="url" class="setting-text" data-radar="url" value="${esc(st.radar?.url ?? "")}" placeholder="https://radar.example.com" /></label>
-        <label class="setting">
-          <span class="label"><strong>推送令牌</strong><small>创作雷达部署时设的 RADAR_PUSH_TOKEN</small></span>
-          <input type="password" class="setting-text" data-radar="token" value="${esc(st.radar?.token ?? "")}" autocomplete="off" /></label>
-        <div class="setting">
-          <span class="label"><strong>推送</strong><small>${esc(radarStatus())}</small></span>
-          <button data-act="radar-push" ${st.radar?.url ? "" : "disabled"}>立即推送</button>
-        </div>
       </div>
       <div class="section">
         <h3>数据</h3>
@@ -1490,6 +1507,7 @@ async function saveSettings(change: (s: SettingsInfo) => void) {
 // The sliders and the color picker show their effect while they move,
 // and save once let go.
 view.addEventListener("input", (e) => {
+  if (state.view === "topics" && radarInput(e)) return;
   const el = e.target as HTMLInputElement;
   // Searching redraws the list alone, which leaves unsaved edits be.
   if (el.id === "mat-search") {
@@ -1517,8 +1535,6 @@ view.addEventListener("change", (e) => {
   const cb = e.target as HTMLInputElement;
   const key = cb.dataset.ui;
   if (key) return void saveUI({ [key]: key === "accent" ? cb.value : Number(cb.value) });
-  const radar = cb.dataset.radar as "url" | "token" | undefined;
-  if (radar) return void saveSettings((s) => (s.settings.radar = { ...s.settings.radar, [radar]: cb.value.trim() }));
   const platform = cb.dataset.collection;
   if (platform) {
     return void saveSettings((s) => (s.settings.collections = { ...s.settings.collections, [platform]: cb.value.trim() }));
@@ -1545,9 +1561,16 @@ view.addEventListener("change", (e) => {
 // ---- Actions ----
 
 view.addEventListener("click", async (e) => {
+  // The radar pages' links open in the browser.
+  const link = (e.target as HTMLElement).closest<HTMLElement>("[data-rlink]");
+  if (link) {
+    e.preventDefault();
+    return void radarClick(link);
+  }
   const target = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
   if (!target) return;
   const d = target.dataset;
+  if ((state.view === "topics" || state.view === "reports") && (await radarClick(target))) return;
 
   // Most buttons of the library draw it again, and with it the editor.
   // Those that keep it, or save it themselves, are left to.
@@ -1630,9 +1653,6 @@ view.addEventListener("click", async (e) => {
 
   const sel = state.materials.find((m) => m.id === state.selected);
   switch (d.act) {
-    case "radar-push":
-      if (await attempt(async () => (await Data.push(), true))) toast("已推送到创作雷达");
-      return;
     case "collect":
       if (await attempt(async () => (await Data.collect(), true))) toast("开始读取各平台数据，浏览器会打开一会儿");
       return;
@@ -1678,6 +1698,30 @@ view.addEventListener("click", async (e) => {
       state.selected = "";
       refreshSchedule();
       return render();
+    case "delete-all": {
+      // The tab's materials the search shows, but those with a publish
+      // under way, as Library.DeleteMany leaves them.
+      const shown = shownMaterials().filter((m) => matches(m, state.query));
+      const list = shown.filter((m) => !state.tasks.some((t) => t.materialId === m.id && busy(t)));
+      const what = state.kind === "video" ? "视频" : "文章";
+      if (list.length === 0) return toast(shown.length ? `这些${what}都有正在发布的任务，先取消任务` : `没有可删除的${what}`, true);
+      const kept = shown.length - list.length;
+      const scope = state.query.trim() ? `搜索「${state.query.trim()}」找到的` : "";
+      if (
+        !(await ask(
+          `删除${scope}全部 ${list.length} 个${what}素材？不会删除文件；没发布过的，同步文件夹时会重新导入。${kept ? `另有 ${kept} 个有正在发布的任务，保留。` : ""}`,
+          { title: "全部删除", ok: "删除", danger: true, detail: list.map((m) => m.title) },
+        ))
+      )
+        return;
+      const ids = await attempt(() => Library.deleteMany(list.map((m) => m.id)));
+      if (!ids) return;
+      state.materials = state.materials.filter((m) => !ids.includes(m.id));
+      if (ids.includes(state.selected)) state.selected = "";
+      toast(`已删除 ${ids.length} 个素材`);
+      refreshSchedule();
+      return render();
+    }
     case "delete-published": {
       const done = state.materials.filter(published);
       if (done.length === 0) return toast("没有全部发布成功的素材", true);
@@ -1818,3 +1862,5 @@ view.addEventListener("click", async (e) => {
 state.update = await Updates.state();
 applyLook(state.settings);
 setView("library");
+
+initRadar({ toast, render });

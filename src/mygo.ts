@@ -27,6 +27,11 @@ export interface DayCount {
   count: number;
 }
 
+export interface Digest {
+  date: string;
+  topics: TopicView[];
+}
+
 /**
  * FolderInfo is a folder the library syncs from and the files in it that
  * are new.
@@ -38,6 +43,12 @@ export interface FolderInfo {
   files?: string[];
   /** Error is why the folder could not be read. */
   error?: string;
+}
+
+export interface Gain {
+  views: number;
+  likes: number;
+  comments: number;
 }
 
 export interface Import {
@@ -95,6 +106,23 @@ export interface Metrics {
 
 export type Mode = string;
 
+export interface Model {
+  id: string;
+  name: string;
+  base: string;
+  key?: string;
+  model: string;
+  hasKey?: boolean;
+}
+
+/** ModelTest is how a model answered a test question. */
+export interface ModelTest {
+  ok: boolean;
+  ms: number;
+  reply?: string;
+  error?: string;
+}
+
 /**
  * PendingMaterial is a material waiting for the schedule, and the
  * platforms it will go to.
@@ -125,9 +153,67 @@ export interface PlatformStats {
   run: Run;
 }
 
+export interface PlatformWeek {
+  id: string;
+  name: string;
+  views: number;
+  viewsWeekBefore: number | null;
+  likes: number;
+  comments: number;
+  followers: number | null;
+  followersGained: number | null;
+  followersSince?: string;
+}
+
 export interface Radar {
   url?: string;
   token?: string;
+}
+
+/** RadarBuiltIn is what the settings start from. */
+export interface RadarBuiltIn {
+  sources: Source[];
+  xAccounts: string[];
+  prompts: Record<string, string>;
+}
+
+/** RadarInfo is what the 选题 page and the radar's settings show. */
+export interface RadarInfo {
+  digest: Digest | null;
+  topics: TopicView[];
+  picked: TopicView[];
+  sources: SourceView[];
+  lastRun?: string;
+  lastError?: string;
+  running: boolean;
+  scoring: boolean;
+  settings: Settings;
+  builtIn: RadarBuiltIn;
+  /** Browser is whether agent-browser-cli was found, for X and Linux.do. */
+  browser: boolean;
+}
+
+export interface Report {
+  week: string;
+  createdAt: string;
+  stats: WeekStats;
+  review: Review | null;
+}
+
+export interface ReportView {
+  source: string;
+  region: string;
+  title: string;
+  url: string;
+  at: string;
+  primary: boolean;
+}
+
+export interface Review {
+  summary: string;
+  highlights: string[];
+  concerns: string[];
+  next: string[];
 }
 
 export interface Run {
@@ -159,29 +245,61 @@ export interface ScheduleInfo {
 }
 
 export interface Settings {
-  theme?: string;
-  quitOnClose?: boolean;
-  keepBrowser?: boolean;
-  collections?: Record<string, string>;
-  original?: boolean;
-  quote?: string;
-  autoSync?: boolean;
-  noUpdateCheck?: boolean;
-  noStats?: boolean;
-  radar: Radar;
-  import: Import;
-  ui: UI;
+  models: Model[];
+  use: Record<string, string>;
+  weights: Weights;
+  prompts: Record<string, string>;
+  digestAt: string;
+  digestSize: number;
+  reportAt: string;
+  runEveryHours: number;
+  off: string[];
+  extra: Source[];
+  xAccounts: string[];
+  token?: string;
 }
 
 /** SettingsInfo is the settings with what the system says. */
 export interface SettingsInfo {
-  settings: Settings;
+  settings: StoreSettings;
   /** OpenAtLogin is whether the app starts when the user logs in. */
   openAtLogin: boolean;
   dataDir: string;
   version: string;
   /** BackgroundURL is where the page loads the background image from. */
   backgroundURL?: string;
+}
+
+export interface Source {
+  id: string;
+  name: string;
+  region: string;
+  group: string;
+  url: string;
+  filter?: boolean;
+  primary?: boolean;
+  kind?: string;
+  browser?: boolean;
+  feed?: string;
+  own?: boolean;
+}
+
+export interface SourceView {
+  id: string;
+  name: string;
+  region: string;
+  group: string;
+  url: string;
+  filter?: boolean;
+  primary?: boolean;
+  kind?: string;
+  browser?: boolean;
+  feed?: string;
+  own?: boolean;
+  checkedAt?: string;
+  okAt?: string;
+  error?: string;
+  items: number;
 }
 
 /** StatsInfo is what the 数据 page shows. */
@@ -198,16 +316,26 @@ export interface StatsInfo {
   groups: WorkGroup[];
   /** Auto is whether the app reads the stats by itself. */
   auto: boolean;
-  /**
-   * Radar is the 创作雷达 site the stats go to, if any, and how the last
-   * push went.
-   */
-  radar?: string;
-  pushedAt: string;
-  pushErr?: string;
+  /** Daily are the platforms' gains by local date, of the last 30 days. */
+  daily: Record<string, Record<string, Gain>>;
 }
 
 export type Status = string;
+
+export interface StoreSettings {
+  theme?: string;
+  quitOnClose?: boolean;
+  keepBrowser?: boolean;
+  collections?: Record<string, string>;
+  original?: boolean;
+  quote?: string;
+  autoSync?: boolean;
+  noUpdateCheck?: boolean;
+  noStats?: boolean;
+  radar: Radar;
+  import: Import;
+  ui: UI;
+}
 
 /** SyncInfo tells how the login sync extension reaches the app. */
 export interface SyncInfo {
@@ -247,6 +375,25 @@ export interface Task {
   shot?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface TopicView {
+  id: number;
+  title: string;
+  summary: string;
+  form: string;
+  news: number;
+  verify: number;
+  fit: number | null;
+  why?: string;
+  doneBefore?: boolean;
+  firstAt: string;
+  createdAt: string;
+  status: string;
+  pick?: string;
+  statusAt?: string;
+  score: number;
+  reports: ReportView[];
 }
 
 export interface UI {
@@ -289,6 +436,26 @@ export interface UpdateState {
   error?: string;
 }
 
+export interface WeekStats {
+  from: string;
+  until: string;
+  dataSince?: string;
+  totalViews: number;
+  totalViewsWeekBefore: number | null;
+  platforms: PlatformWeek[];
+  topWorks: WorkGain[];
+  published: { videos: number; articles: number };
+  topics: { picked: number; done: number; dismissed: number };
+}
+
+export interface Weights {
+  news: number;
+  verify: number;
+  fit: number;
+  fresh: number;
+  outlet: number;
+}
+
 export interface Work {
   platform: string;
   id: string;
@@ -300,6 +467,15 @@ export interface Work {
   metrics: Metrics;
   checkedAt: string;
   marks?: Record<string, Metrics>;
+  gains?: Record<string, number>;
+}
+
+export interface WorkGain {
+  title: string;
+  video: boolean;
+  gained: number;
+  views: number;
+  publishedAt: string;
 }
 
 /**
@@ -340,6 +516,13 @@ export const Library = {
    */
   delete(id: string): Promise<void> {
     return call("Library.Delete", id);
+  },
+  /**
+   * DeleteMany removes the materials ids and returns those it removed; their
+   * tasks and files stay. One with a task queued or running stays.
+   */
+  deleteMany(ids: string[]): Promise<string[]> {
+    return call("Library.DeleteMany", ids);
   },
   /**
    * DeletePublished removes the materials published to every platform they
@@ -534,13 +717,54 @@ export const Data = {
   info(): Promise<StatsInfo> {
     return call("Data.Info");
   },
+} as const;
+
+/**
+ * Radar is the 选题 and 周报 pages and the radar's settings: the topic
+ * radar (package radar) running inside the app, reading the sources every
+ * few hours, picking the day's topics, and writing Monday's review.
+ */
+export const Radar = {
+  /** Info returns the topics, the day's picks, the sources and the settings. */
+  info(): Promise<RadarInfo> {
+    return call("Radar.Info");
+  },
+  /** MakeReport makes a review of the last seven days now. */
+  makeReport(): Promise<Report | null> {
+    return call("Radar.MakeReport");
+  },
   /**
-   * Push sends the stats to the 创作雷达 site set in the settings, if any;
-   * the page hears how it went through statsUpdated. A push that fails is
-   * tried again by watch, and by the next read.
+   * Mark sets a topic's status: picked (with the form to make it in: 图文,
+   * 新闻, 日报 or 解说), done, dismissed, or open again.
    */
-  push(): Promise<void> {
-    return call("Data.Push");
+  mark(id: number, status: string, pick: string): Promise<TopicView> {
+    return call("Radar.Mark", id, status, pick);
+  },
+  /** OpenLink opens a story's link in the browser. */
+  openLink(link: string): Promise<void> {
+    return call("Radar.OpenLink", link);
+  },
+  /** Reports lists the weekly reviews, the latest first. */
+  reports(): Promise<(Report | null)[]> {
+    return call("Radar.Reports");
+  },
+  /** Run reads the sources and scores the new stories now, in the background. */
+  run(): Promise<void> {
+    return call("Radar.Run");
+  },
+  /**
+   * SaveSettings takes the settings page's radar settings. A model whose key
+   * comes empty keeps its key.
+   */
+  saveSettings(s: Settings): Promise<Settings> {
+    return call("Radar.SaveSettings", s);
+  },
+  /**
+   * TestModel asks a model, as typed on the page (its key the saved one when
+   * left empty), a small question.
+   */
+  testModel(m: Model): Promise<ModelTest> {
+    return call("Radar.TestModel", m);
   },
 } as const;
 
@@ -567,7 +791,7 @@ export const Settings = {
     return call("Settings.PickBackground");
   },
   /** Save replaces the settings and applies them. */
-  save(st: Settings, openAtLogin: boolean): Promise<SettingsInfo> {
+  save(st: StoreSettings, openAtLogin: boolean): Promise<SettingsInfo> {
     return call("Settings.Save", st, openAtLogin);
   },
 } as const;
@@ -623,6 +847,16 @@ export const events = {
    * it ends.
    */
   statsUpdated: event<StatsInfo>("statsUpdated"),
+  /**
+   * RadarUpdated is sent when the topics change: a run starts or ends, a
+   * topic is marked, the settings are saved.
+   */
+  radarUpdated: event<RadarInfo>("radarUpdated"),
+  /**
+   * ShowView asks the page to show a view, as the toolbox's reminder asks
+   * for 选题.
+   */
+  showView: event<string>("showView"),
   /** TaskUpdated is sent whenever a publish task changes. */
   taskUpdated: event<Task>("taskUpdated"),
   /** AccountUpdated is sent whenever a platform's login state is learned. */

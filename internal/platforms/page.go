@@ -325,7 +325,14 @@ func mouseClick(ctx context.Context, page *rod.Page, sel, text string, wait time
 			return [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length && re.test(e.textContent.trim())) ?? null;
 		}`, sel, text))
 		if err == nil {
-			return realClick(page, el.CancelTimeout())
+			err := realClick(page, el.CancelTimeout())
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = fmt.Errorf("「%s」按钮点不了，可能被弹窗盖住", strings.Trim(text, "^$"))
+				if notes := pageNotes(page); notes != "" {
+					err = fmt.Errorf("%w：%s", err, notes)
+				}
+			}
+			return err
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("未找到「%s」按钮", strings.Trim(text, "^$"))

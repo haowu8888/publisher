@@ -419,6 +419,21 @@ func (l *Library) Unpublish(id, platform string) (store.Material, error) {
 	return m, err
 }
 
+// DeleteMany removes the materials ids and returns those it removed; their
+// tasks and files stay. One with a task queued or running stays.
+func (l *Library) DeleteMany(ids []string) ([]string, error) {
+	tasks := l.store.Tasks()
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+		return slices.ContainsFunc(tasks, func(t store.Task) bool {
+			return t.MaterialID == id && (t.Status == store.StatusPending || t.Status == store.StatusRunning)
+		})
+	})
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return ids, l.store.DeleteMaterials(ids...)
+}
+
 // DeletePublished removes the materials published to every platform they
 // were sent to and returns their ids; their tasks and files stay.
 // A material with a publish still under way, or a platform it has not gone
@@ -974,11 +989,9 @@ func (x *Settings) Save(st store.Settings, openAtLogin bool) (SettingsInfo, erro
 	}
 	st.Collections = cleanCollections(st.Collections)
 	st.Quote = strings.TrimSpace(st.Quote)
-	st.Radar.URL = strings.TrimRight(strings.TrimSpace(st.Radar.URL), "/")
-	st.Radar.Token = strings.TrimSpace(st.Radar.Token)
-	if u, err := url.Parse(st.Radar.URL); st.Radar.URL != "" && (err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "") {
-		return SettingsInfo{}, fmt.Errorf("创作雷达地址 %q 不是网址，应像 https://radar.example.com", st.Radar.URL)
-	}
+	// The old push settings stay as they were; only their token is read,
+	// once, into the radar.
+	st.Radar = x.store.Settings().Radar
 	ui, err := cleanUI(st.UI)
 	if err != nil {
 		return SettingsInfo{}, err

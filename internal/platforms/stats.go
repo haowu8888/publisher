@@ -466,3 +466,166 @@ func xhsFollowers(ctx context.Context, b *browser.Browser) (int64, error) {
 	}
 	return int64(n), nil
 }
+
+// statsNum is the scripts' reader of a count as pages show it: "1.2万",
+// "3,456".
+const statsNum = `const num = (s) => { s = String(s ?? "").replace(/,/g, "").trim(); return s.endsWith("万") ? Math.round(parseFloat(s) * 10000) : parseInt(s, 10) || 0; };
+const firstLine = (s) => String(s ?? "").replace(/<[^>]+>/g, "\n").split("\n").map((x) => x.trim()).find(Boolean) || "";
+// waitText waits for the page to show re, and returns its first group.
+const waitText = async (re) => { for (let i = 0; i < 20; i++) { const m = document.body.innerText.match(re); if (m) return m[1]; await new Promise((r) => setTimeout(r, 500)); } return null; };`
+
+func statsToutiao(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://mp.toutiao.com/profile_v4/index", `async (since) => {
+		`+statsNum+`
+		const info = await (await fetch("/mp/agw/media/get_media_info")).json();
+		const uid = info.data?.user?.id_str;
+		if (!uid) throw new Error("没有读到头条号的用户 id");
+		const extra = encodeURIComponent(JSON.stringify({category: "mp_all", real_app_id: "1231", need_forward: "true", offset_mode: "1", page_index: "1", status: "8", source: "0"}));
+		const genres = encodeURIComponent(JSON.stringify({repost: 1, small_video: 1, toutiao_graphic: 1, weitoutiao: 1, xigua_video: 1}));
+		const works = [];
+		// Its paging by offset comes back empty; one large page reaches back
+		// three weeks or so.
+		{
+			const r = await (await fetch("/api/feed/mp_provider/v1/?provider_type=mp_provider&aid=13&app_name=news_article&category=mp_all&channel=&stream_api_version=88&genre_type_switch=" + genres + "&device_platform=pc&platform_id=0&visited_uid=" + uid + "&offset=0&count=200&keyword=&client_extra_params=" + extra + "&app_id=1231")).json();
+			const cells = (r.data || []).map((d) => d.assembleCell?.itemCell).filter(Boolean);
+			for (const c of cells) {
+				const a = c.articleBase || {}, n = c.itemCounter || {};
+				const video = !!c.containsElements?.hasVideo;
+				works.push({
+					id: a.gidStr, title: a.title || firstLine(a.abstractText), text: a.abstractText, kind: video ? "video" : "article",
+					url: c.shareInfo?.shareURL || a.articleURL, time: a.publishTime || a.createTime,
+					// 微头条 count their impressions rather than reads.
+					views: video ? n.videoWatchCount : n.readCount || n.showCount, likes: n.diggCount, comments: n.commentCount, favorites: n.repinCount,
+				});
+			}
+		}
+		const fans = await waitText(/粉丝数\s*([\d,.]+万?)/);
+		return JSON.stringify({works, followers: fans == null ? -1 : num(fans)});
+	}`, since)
+}
+
+func statsBaijiahao(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://baijiahao.baidu.com/builder/rc/home", `async (since) => {
+		`+statsNum+`
+		const works = [];
+		for (let page = 1; page <= 10; page++) {
+			const r = await (await fetch("/pcui/article/lists?currentPage=" + page + "&pageSize=20&search=&type=&collection=&startDate=&endDate=&clearBeforeFetch=false&dynamic=1")).json();
+			if (r.errno !== 0) throw new Error(r.errmsg || "errno " + r.errno);
+			const list = r.data?.list || [];
+			for (const a of list) {
+				const video = /video/.test(a.type || "");
+				works.push({
+					id: String(a.nid || a.id || a.article_id), title: a.title, text: a.abstract, kind: video ? "video" : "article", url: a.url,
+					time: Math.floor(Date.parse(String(a.publish_time).replace(" ", "T") + "+08:00") / 1000),
+					views: num(a.read_amount), likes: num(a.like_amount), comments: num(a.comment_amount), shares: num(a.share_amount), favorites: num(a.collection_amount),
+				});
+			}
+			if (!list.length || page >= (r.data?.page?.totalPage || 1) || works.at(-1).time < since) break;
+		}
+		const fans = await waitText(/总粉丝量\s*([\d,.]+万?)/);
+		return JSON.stringify({works, followers: fans == null ? -1 : num(fans)});
+	}`, since)
+}
+
+func statsZhihu(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://www.zhihu.com/creator", `async (since) => {
+		`+statsNum+`
+		const works = [];
+		for (let offset = 0; offset < 200; offset += 20) {
+			const r = await (await fetch("/api/v4/creators/creations/v2/all?start=0&end=0&limit=20&offset=" + offset + "&need_co_creation=1&sort_type=created")).json();
+			const list = r.data || [];
+			for (const x of list) {
+				const d = x.data || {}, n = x.reaction || {};
+				const article = x.type === "article";
+				const content = Array.isArray(d.content) ? d.content[0]?.own_text || d.content[0]?.content : d.content;
+				works.push({
+					id: String(d.id), title: d.title || firstLine(content || d.excerpt), text: (content || d.excerpt || "").replace(/<[^>]+>/g, " "),
+					// The app posts videos (they list as 想法) and articles.
+					kind: article ? "article" : "video",
+					url: article ? "https://zhuanlan.zhihu.com/p/" + d.id : x.type === "zvideo" ? "https://www.zhihu.com/zvideo/" + d.id : "https://www.zhihu.com/pin/" + d.id,
+					time: d.created_time, views: n.play_count || n.read_count || 0, likes: (n.vote_up_count || 0) + (n.like_count || 0),
+					comments: n.comment_count || 0, shares: n.repin_count || 0, favorites: n.collect_count || 0,
+				});
+			}
+			if (r.paging?.is_end || !list.length || works.at(-1).time < since) break;
+		}
+		const me = await (await fetch("/api/v4/me?include=follower_count")).json();
+		return JSON.stringify({works, followers: me.follower_count ?? -1});
+	}`, since)
+}
+
+func statsNetease(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://mp.163.com/subscribe_v4/index.html#/home", `async (since) => {
+		`+statsNum+`
+		const nav = (await (await fetch("/wemedia/navinfo.do?_=" + Date.now())).json()).data || {};
+		if (!nav.wemediaId) throw new Error("没有读到网易号的账号 id");
+		const q = "_=" + Date.now() + "&wemediaId=" + encodeURIComponent(nav.wemediaId) + "&realUserId=" + encodeURIComponent(nav.realUserId);
+		const works = [];
+		for (let page = 1; page <= 10; page++) {
+			const r = await (await fetch("/wemedia/content/manage/list.do?" + q, {method: "POST", headers: {"content-type": "application/x-www-form-urlencoded"}, body: "pageNo=" + page + "&size=20&contentType=0&contentState=-1&mergeUnPassed=false&filterState=0"})).json();
+			if (r.code !== 1) throw new Error(r.msg || "code " + r.code);
+			const list = r.data?.list || [];
+			for (const a of list) {
+				const video = a.contentType === 2;
+				works.push({
+					id: a.articleId, title: a.title, kind: video ? "video" : "article",
+					url: video ? "https://www.163.com/v/video/" + a.skipId + ".html" : "https://www.163.com/dy/article/" + a.articleId + ".html",
+					time: Math.floor((a.publishTime || 0) / 1000), views: a.pvCount || 0, likes: a.praiseCount || 0, comments: a.commentCount || 0, shares: a.shareCount || 0,
+				});
+			}
+			if (!list.length || works.at(-1).time < since) break;
+		}
+		const fans = await waitText(/总粉丝\s*([\d,.]+万?)/);
+		return JSON.stringify({works, followers: fans == null ? -1 : num(fans)});
+	}`, since)
+}
+
+func statsQie(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://om.qq.com/main", `async (since) => {
+		`+statsNum+`
+		const works = [];
+		for (let index = 1; index <= 10; index++) {
+			const r = await (await fetch("/marticle/article/list?category=&ftype=&search=&startDate=&endDate=&num=20&index=" + index + "&readChannel=all&source=&dstChannel=&isPartDst=0&ignoreTotal=0&relogin=1")).json();
+			const list = r.data?.articles || [];
+			for (const a of list) {
+				works.push({
+					id: a.article_id, title: a.title, kind: String(a.type) === "56" ? "video" : "article", url: a.url,
+					time: Math.floor(Date.parse(String(a.pub_time).replace(" ", "T") + "+08:00") / 1000),
+					views: num(a.read), likes: num(a.like_count), comments: num(a.commentnum),
+				});
+			}
+			if (list.length < 20 || works.at(-1).time < since) break;
+		}
+		const fans = await waitText(/累计粉丝数（人）\s*([\d,.]+万?)/);
+		return JSON.stringify({works, followers: fans == null ? -1 : num(fans)});
+	}`, since)
+}
+
+func statsWeibo(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	return evalStats(ctx, b, "https://weibo.com/", `async (since) => {
+		`+statsNum+`
+		for (let i = 0; i < 20 && !window.$CONFIG?.user; i++) await new Promise((r) => setTimeout(r, 500));
+		const uid = window.$CONFIG?.user?.idstr;
+		if (!uid) throw new Error("没有读到微博的用户 id");
+		const works = [];
+		let sinceId = "";
+		for (let page = 1; page <= 10; page++) {
+			const r = await (await fetch("/ajax/statuses/mymblog?uid=" + uid + "&page=" + page + "&feature=0" + (sinceId ? "&since_id=" + sinceId : ""))).json();
+			const list = r.data?.list || [];
+			for (const m of list) {
+				const text = m.text_raw || "";
+				const article = text.match(/《(.+?)》/);
+				const video = m.page_info?.object_type === "video";
+				works.push({
+					id: m.idstr, title: !video && article && /头条文章/.test(text) ? article[1] : firstLine(text), text, kind: video ? "video" : "article",
+					url: "https://weibo.com/" + uid + "/" + m.mblogid, time: Math.floor(Date.parse(m.created_at) / 1000),
+					views: m.reads_count || 0, likes: m.attitudes_count || 0, comments: m.comments_count || 0, shares: m.reposts_count || 0,
+				});
+			}
+			if (!list.length || works.at(-1).time < since) break;
+			sinceId = r.data?.since_id || "";
+		}
+		const info = await (await fetch("/ajax/profile/info?uid=" + uid)).json();
+		return JSON.stringify({works, followers: info.data?.user?.followers_count ?? window.$CONFIG.user.followers_count ?? -1});
+	}`, since)
+}

@@ -58,6 +58,14 @@ func main() {
 	q.AfterRun(data.afterTasks)
 	go data.rematch()
 	go data.watch()
+	// The topic radar (选题, 周报) runs inside the app.
+	rad, err := newRadar(filepath.Join(dir, "radar.json"), data, s)
+	if err != nil {
+		log.Fatal(err)
+	}
+	mygo.Bind(rad)
+	go rad.schedule()
+	go rad.serve()
 	go q.PruneShots()
 	q.Resume()
 	settings := &Settings{store: s, dataDir: dir}
@@ -119,6 +127,7 @@ func main() {
 			}
 		})
 		mygo.App.OnSecondInstance(func([]string, string) { show() })
+		showWindow = show
 		if at := s.Restored(); !at.IsZero() {
 			go mygo.Dialog.Error("数据文件损坏，已从备份恢复",
 				"data.json 读不了，已换成 "+at.Format("2006-01-02 15:04")+" 的备份（损坏的文件留作 data.json.corrupt）。\n\n"+

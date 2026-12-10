@@ -104,6 +104,7 @@ func dayuVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	if err != nil {
 		return err
 	}
+	dayuCloseNotices(page)
 	if j.Mode == store.ModeReview {
 		j.Report(strings.Replace(reviewNote, "发布", "发表", 1) + note)
 		return nil
@@ -301,6 +302,7 @@ func dayuMini(ctx context.Context, page *rod.Page, j Job) error {
 	if err != nil {
 		return err
 	}
+	dayuCloseNotices(page)
 	if j.Mode == store.ModeReview {
 		j.Report(strings.Replace(reviewNote, "发布", "发表", 1) + "（竖版视频，已转到小视频发布）" + note)
 		return nil
@@ -373,9 +375,19 @@ func dayuSave(ctx context.Context, page *rod.Page) error {
 	return nil
 }
 
+// dayuCloseNotices closes the notices Dayu may pop over the form, such as
+// 「您在近7天内发布的视频中存在不合规边框…」 on the mini video form
+// (2026-12-10): they cover 发表, so a real click on it waits for ever.
+func dayuCloseNotices(page *rod.Page) {
+	page.Timeout(evalTimeout).Eval(`() => [...document.querySelectorAll(".widgets-pop")]
+		.filter((p) => p.getClientRects().length)
+		.forEach((p) => p.querySelector(".widgets-pop_close")?.click())`)
+}
+
 // dayuSubmit publishes the filled form (发表).
 func dayuSubmit(ctx context.Context, page *rod.Page, j Job, note string) error {
 	j.Report("提交发表")
+	dayuCloseNotices(page)
 	startNotes(page)
 	// 发表 listens for mousedown.
 	if err := mouseClick(ctx, page, "button.w-btn_primary", "^发表$", 10*time.Second); err != nil {
