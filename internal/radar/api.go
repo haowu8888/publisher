@@ -18,6 +18,8 @@ type Overview struct {
 	Digest    *Digest      `json:"digest"`
 	Topics    []TopicView  `json:"topics"`
 	Picked    []TopicView  `json:"picked"`
+	Done      []TopicView  `json:"done"`
+	Dismissed []TopicView  `json:"dismissed"`
 	Sources   []SourceView `json:"sources"`
 	LastRun   time.Time    `json:"lastRun,omitzero"`
 	LastError string       `json:"lastError,omitempty"`
@@ -31,13 +33,13 @@ type Overview struct {
 }
 
 // Overview gathers the topics of the last three days, the day's picks,
-// the topics picked and the sources' states.
+// the topics picked and done, and the sources' states.
 func (r *Radar) Overview(now time.Time) Overview {
 	last, lastErr := r.LastRun()
 	progress, started, detail := r.Progress(now)
 	return Overview{
 		Progress: progress, Started: started, Detail: detail,
-		Digest: r.Digest(now.Format(time.DateOnly), now, false), Topics: r.Topics(now, 72), Picked: r.Picked(now),
+		Digest: r.Digest(now.Format(time.DateOnly), now, false), Topics: r.Topics(now, 72), Picked: r.Picked(now), Done: r.Done(now), Dismissed: r.Dismissed(now),
 		Sources: r.SourceStates(), LastRun: last, LastError: lastErr, Running: r.Running(), Scoring: r.asker("scoring") != nil,
 	}
 }

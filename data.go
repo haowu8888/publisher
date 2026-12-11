@@ -24,9 +24,12 @@ import (
 var StatsUpdated = mygo.NewEvent[StatsInfo]("statsUpdated")
 
 const (
-	// statsSince is how far back each read goes: the oldest age a work's
-	// counts are kept at, and some.
+	// statsSince is how far back each full read goes: the oldest age a
+	// work's counts are kept at, and some.
 	statsSince = 35 * 24 * time.Hour
+	// statsQuickSince is how far back frequent post-task reads go once a
+	// full read ran within statsDaily.
+	statsQuickSince = 7 * 24 * time.Hour
 	// statsEvery is the least time between the reads that follow the
 	// schedule's tasks.
 	statsEvery = 3 * time.Hour
@@ -35,6 +38,8 @@ const (
 	statsDaily = 24 * time.Hour
 	// statsShown is how far back the 数据 page lists works.
 	statsShown = 60 * 24 * time.Hour
+	// statsWorkers bounds how many platforms open tabs at once.
+	statsWorkers = 3
 )
 
 // Data reads the platforms' stats (views, likes, followers) for the 数据
@@ -46,10 +51,12 @@ type Data struct {
 	browser  *browser.Browser
 	accounts *Accounts
 
-	mu      sync.Mutex
-	running bool
-	// platform is the one being read, for the page to show.
-	platform string
+	mu        sync.Mutex
+	running   bool
+	platform  string
+	active    []string
+	activeIDs []string
+	cancel    context.CancelFunc
 	// onRead hears of each read's end, for the radar to judge topics by
 	// the works' latest numbers.
 	onRead func()
@@ -58,8 +65,10 @@ type Data struct {
 // StatsInfo is what the 数据 page shows.
 type StatsInfo struct {
 	Running bool `json:"running"`
-	// Platform is the name of the platform being read.
-	Platform  string          `json:"platform,omitempty"`
+	// Platform is the names of the platforms being read.
+	Platform string `json:"platform,omitempty"`
+	// Active holds the platform IDs currently being read.
+	Active    []string        `json:"active,omitempty"`
 	LastRun   time.Time       `json:"lastRun"`
 	Platforms []PlatformStats `json:"platforms"`
 	// Groups are the works of the last 60 days, newest first, each group
@@ -107,7 +116,7 @@ func (d *Data) Info() StatsInfo {
 	data := d.stats.Data()
 	d.mu.Lock()
 	st := d.store.Settings()
-	info := StatsInfo{Running: d.running, Platform: d.platform, LastRun: data.LastRun, Auto: !st.NoStats, Daily: map[string]map[string]stats.Gain{}}
+	info := StatsInfo{Running: d.running, Platform: d.platform, Active: slices.Clone(d.activeIDs), LastRun: data.LastRun, Auto: !st.NoStats, Daily: map[string]map[string]stats.Gain{}}
 	d.mu.Unlock()
 	for _, p := range platforms.All {
 		if p.Stats == nil {
@@ -255,15 +264,80 @@ func samePrefix(a, b string) bool {
 	return n >= 4 && string(ra[:n]) == string(rb[:n])
 }
 
+func allStatsPlatforms() []*platforms.Platform {
+	var list []*platforms.Platform
+	for _, p := range platforms.All {
+		if p.Stats != nil {
+			list = append(list, p)
+		}
+	}
+	return list
+}
+
+func failedStatsPlatforms(runs map[string]stats.Run) []*platforms.Platform {
+	var list []*platforms.Platform
+	for _, p := range platforms.All {
+		if p.Stats == nil {
+			continue
+		}
+		r := runs[p.ID]
+		if r.At.IsZero() || r.Error != "" {
+			list = append(list, p)
+		}
+	}
+	return list
+}
+
 // Collect reads every platform's stats now, in the background; the page
 // hears of it through statsUpdated.
 func (d *Data) Collect() error {
-	if !d.start() {
+	return d.launch(allStatsPlatforms(), statsSince, true)
+}
+
+// CollectFailed reads only the platforms whose last read failed or never
+// ran, in the background.
+func (d *Data) CollectFailed() error {
+	list := failedStatsPlatforms(d.stats.Data().Runs)
+	if len(list) == 0 {
+		return errors.New("没有失败或未读取的平台")
+	}
+	return d.launch(list, statsSince, false)
+}
+
+// CollectOne reads a single platform's stats in the background.
+func (d *Data) CollectOne(id string) error {
+	p := platforms.Get(id)
+	if p == nil || p.Stats == nil {
+		return errors.New("该平台暂不支持读取数据")
+	}
+	return d.launch([]*platforms.Platform{p}, statsSince, false)
+}
+
+// CancelCollect cancels an active stats collection run.
+func (d *Data) CancelCollect() {
+	d.mu.Lock()
+	cancel := d.cancel
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (d *Data) launch(list []*platforms.Platform, lookback time.Duration, full bool) error {
+	if d.tasksBusy() {
+		return errors.New("当前有发布任务正在进行，请等任务跑完再读取数据")
+	}
+	ctx, cancel, ok := d.start()
+	if !ok {
 		return errors.New("正在读取数据，请稍候")
 	}
 	go func() {
+		defer cancel()
 		opened := !d.browser.Running()
-		d.collect(context.Background())
+		d.collect(ctx, list, lookback)
+		if full && ctx.Err() == nil {
+			d.stats.MarkFull(time.Now())
+		}
 		// Close a browser opened only for this, unless tasks came along
 		// meanwhile and use it.
 		if opened && !d.tasksBusy() && !d.store.Settings().KeepBrowser {
@@ -274,12 +348,26 @@ func (d *Data) Collect() error {
 }
 
 // afterTasks reads the stats after a round of tasks, at most every few
-// hours, while the browser the tasks used is still open.
+// hours, while the browser the tasks used is still open. Frequent reads
+// only look back 7 days; once a day a full 35-day read runs.
 func (d *Data) afterTasks() {
-	if d.store.Settings().NoStats || time.Since(d.stats.LastRun()) < statsEvery || !d.start() {
+	if d.store.Settings().NoStats || time.Since(d.stats.LastRun()) < statsEvery {
 		return
 	}
-	d.collect(context.Background())
+	ctx, cancel, ok := d.start()
+	if !ok {
+		return
+	}
+	defer cancel()
+	full := time.Since(d.stats.LastFull()) >= statsDaily
+	lookback := statsQuickSince
+	if full {
+		lookback = statsSince
+	}
+	d.collect(ctx, allStatsPlatforms(), lookback)
+	if full && ctx.Err() == nil {
+		d.stats.MarkFull(time.Now())
+	}
 }
 
 // watch reads the stats once a day when no tasks have done so, as when
@@ -305,60 +393,100 @@ func (d *Data) tasksBusy() bool {
 }
 
 // start marks a read as running, unless one is.
-func (d *Data) start() bool {
+func (d *Data) start() (context.Context, context.CancelFunc, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.running {
-		return false
+		return nil, nil, false
 	}
-	d.running = true
-	return true
+	ctx, cancel := context.WithCancel(context.Background())
+	d.running, d.cancel = true, cancel
+	return ctx, cancel, true
 }
 
-func (d *Data) setPlatform(name string) {
+func (d *Data) markActive(id, name string, on bool) {
 	d.mu.Lock()
-	d.platform = name
+	if on {
+		if !slices.Contains(d.activeIDs, id) {
+			d.activeIDs = append(d.activeIDs, id)
+			d.active = append(d.active, name)
+		}
+	} else {
+		d.activeIDs = slices.DeleteFunc(d.activeIDs, func(x string) bool { return x == id })
+		d.active = slices.DeleteFunc(d.active, func(x string) bool { return x == name })
+	}
+	d.platform = strings.Join(d.active, "、")
 	d.mu.Unlock()
 	StatsUpdated.Broadcast(d.Info())
 }
 
-// collect reads each logged-in platform in turn; one that fails does not
-// stop the others.
-func (d *Data) collect(ctx context.Context) {
+// isSerialStats reports whether p uses network capture / pagination clicks
+// or strict rate limiting and should not run alongside another such read.
+func isSerialStats(id string) bool {
+	return id == "kuaishou" || id == "xiaohongshu" || id == "csdn" || id == "mgtv"
+}
+
+// collect reads the given logged-in platforms with bounded concurrency;
+// one that fails does not stop the others.
+func (d *Data) collect(ctx context.Context, list []*platforms.Platform, lookback time.Duration) {
 	defer func() {
 		d.mu.Lock()
-		d.running, d.platform = false, ""
+		d.running, d.platform, d.active, d.activeIDs, d.cancel = false, "", nil, nil, nil
 		d.mu.Unlock()
 		StatsUpdated.Broadcast(d.Info())
 		if d.onRead != nil {
 			d.onRead()
 		}
 	}()
-	since := time.Now().Add(-statsSince)
-	for _, p := range platforms.All {
-		if p.Stats == nil {
-			continue
-		}
-		d.setPlatform(p.Name)
-		err := d.collectOne(ctx, p, since)
-		if err != nil {
-			log.Printf("stats %s: %v", p.ID, err)
-			d.stats.Failed(p.ID, err, time.Now())
-		}
+	if len(list) == 0 {
+		return
 	}
+	since := time.Now().Add(-lookback)
+	ch := make(chan *platforms.Platform, len(list))
+	for _, p := range list {
+		ch <- p
+	}
+	close(ch)
+
+	var captureMu sync.Mutex
+	var wg sync.WaitGroup
+	workers := min(statsWorkers, len(list))
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for p := range ch {
+				if ctx.Err() != nil {
+					return
+				}
+				d.markActive(p.ID, p.Name, true)
+				var err error
+				if isSerialStats(p.ID) {
+					captureMu.Lock()
+					if ctx.Err() == nil {
+						err = d.collectOne(ctx, p, since)
+					}
+					captureMu.Unlock()
+				} else {
+					err = d.collectOne(ctx, p, since)
+				}
+				if err != nil && !errors.Is(err, context.Canceled) {
+					log.Printf("stats %s: %v", p.ID, err)
+					d.stats.Failed(p.ID, err, time.Now())
+				}
+				d.markActive(p.ID, p.Name, false)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func (d *Data) collectOne(ctx context.Context, p *platforms.Platform, since time.Time) error {
-	ok, err := p.CheckLogin(ctx, d.browser)
+	works, followers, err := p.ReadStats(ctx, d.browser, since)
 	if err != nil {
-		return err
-	}
-	if !ok {
-		d.accounts.record(p, false)
-		return platforms.ErrNotLoggedIn
-	}
-	works, followers, err := p.Stats(ctx, d.browser, since)
-	if err != nil {
+		if errors.Is(err, platforms.ErrNotLoggedIn) {
+			d.accounts.record(p, false)
+		}
 		return err
 	}
 	return d.stats.Record(p.ID, works, followers, time.Now(), matcher(d.store.Materials()))

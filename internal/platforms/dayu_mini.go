@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/proto"
 )
 
 const (
@@ -93,11 +94,50 @@ func dayuApplyVideoRoute(ctx context.Context, page *rod.Page, action dayuRouteAc
 	}
 }
 
+// dayuFixMiniURL reloads the mini video editor with its URL fixed when the
+// redirect put the title in its query unescaped: a bare "%" (a title such
+// as "暴涨 245%") makes the editor fail to decode it and render nothing
+// (2026-12-11). The uploaded video stays, as it goes by umsid.
+func dayuFixMiniURL(page *rod.Page) error {
+	info, err := page.Timeout(evalTimeout).Info()
+	if err != nil {
+		return err
+	}
+	fixed := escapeBarePercent(info.URL)
+	if fixed == info.URL {
+		return nil
+	}
+	loaded := page.WaitNavigation(proto.PageLifecycleEventNameLoad)
+	if err := page.Navigate(fixed); err != nil {
+		return fmt.Errorf("打开小视频发布页失败: %w", err)
+	}
+	loaded()
+	return nil
+}
+
+// escapeBarePercent escapes each "%" in s that does not start an escape.
+func escapeBarePercent(s string) string {
+	isHex := func(c byte) bool {
+		return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		b.WriteByte(s[i])
+		if s[i] == '%' && !(i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2])) {
+			b.WriteString("25")
+		}
+	}
+	return b.String()
+}
+
 // dayuMini fills the mini video form after Dayu explicitly required a
 // redirect. It needs a wide cover besides the upright one.
 func dayuMini(ctx context.Context, page *rod.Page, j Job) error {
 	m := j.Material
 
+	if err := dayuFixMiniURL(page); err != nil {
+		return err
+	}
 	j.Report("填写小视频标题")
 	title, err := waitElement(ctx, page, ".w-form-field-content-editable", "minivideo/write")
 	if err != nil {

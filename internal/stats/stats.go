@@ -110,6 +110,8 @@ type Data struct {
 	Runs  map[string]Run             `json:"runs"`
 	// LastRun is when stats were last read from any platform.
 	LastRun time.Time `json:"lastRun"`
+	// LastFull is when a full 35-day read last completed.
+	LastFull time.Time `json:"lastFull,omitzero"`
 }
 
 // Store is the stats file.
@@ -283,6 +285,21 @@ func (s *Store) LastRun() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.d.LastRun
+}
+
+// LastFull is when a full 35-day read last completed.
+func (s *Store) LastFull() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.d.LastFull
+}
+
+// MarkFull records when a full 35-day read completed.
+func (s *Store) MarkFull(now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.d.LastFull = now
+	return s.save()
 }
 
 // Sorted returns works newest first.

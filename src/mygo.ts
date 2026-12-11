@@ -190,7 +190,6 @@ export interface Radar {
 /** RadarBuiltIn is what the settings start from. */
 export interface RadarBuiltIn {
   sources: Source[];
-  xAccounts: string[];
   prompts: Record<string, string>;
 }
 
@@ -199,6 +198,8 @@ export interface RadarInfo {
   digest: Digest | null;
   topics: TopicView[];
   picked: TopicView[];
+  done: TopicView[];
+  dismissed: TopicView[];
   sources: SourceView[];
   lastRun?: string;
   lastError?: string;
@@ -209,7 +210,7 @@ export interface RadarInfo {
   scoring: boolean;
   settings: Settings;
   builtIn: RadarBuiltIn;
-  /** Browser is whether agent-browser-cli was found, for X and Linux.do. */
+  /** Browser is whether agent-browser-cli was found, for sources read through Chrome (e.g. Linux.do). */
   browser: boolean;
 }
 
@@ -275,7 +276,6 @@ export interface Settings {
   runEveryHours: number;
   off: string[];
   extra: Source[];
-  xAccounts: string[];
   token?: string;
 }
 
@@ -325,8 +325,10 @@ export interface SourceView {
 /** StatsInfo is what the 数据 page shows. */
 export interface StatsInfo {
   running: boolean;
-  /** Platform is the name of the platform being read. */
+  /** Platform is the names of the platforms being read. */
   platform?: string;
+  /** Active holds the platform IDs currently being read. */
+  active?: string[];
   lastRun: string;
   platforms: PlatformStats[];
   /**
@@ -758,12 +760,27 @@ export const Publisher = {
  * open anyway, once a day otherwise, and when the user asks.
  */
 export const Data = {
+  /** CancelCollect cancels an active stats collection run. */
+  cancelCollect(): Promise<void> {
+    return call("Data.CancelCollect");
+  },
   /**
    * Collect reads every platform's stats now, in the background; the page
    * hears of it through statsUpdated.
    */
   collect(): Promise<void> {
     return call("Data.Collect");
+  },
+  /**
+   * CollectFailed reads only the platforms whose last read failed or never
+   * ran, in the background.
+   */
+  collectFailed(): Promise<void> {
+    return call("Data.CollectFailed");
+  },
+  /** CollectOne reads a single platform's stats in the background. */
+  collectOne(id: string): Promise<void> {
+    return call("Data.CollectOne", id);
   },
   /** Info returns the stats of the works published in the last 60 days. */
   info(): Promise<StatsInfo> {
@@ -777,6 +794,14 @@ export const Data = {
  * few hours, picking the day's topics, and writing Monday's review.
  */
 export const Radar = {
+  /** ClearDismissed deletes all dismissed topics. */
+  clearDismissed(): Promise<number> {
+    return call("Radar.ClearDismissed");
+  },
+  /** DismissMany marks the given open topics as dismissed. */
+  dismissMany(ids: number[]): Promise<number> {
+    return call("Radar.DismissMany", ids);
+  },
   /** Info returns the topics, the day's picks, the sources and the settings. */
   info(): Promise<RadarInfo> {
     return call("Radar.Info");
@@ -795,6 +820,13 @@ export const Radar = {
   /** OpenLink opens a story's link in the browser. */
   openLink(link: string): Promise<void> {
     return call("Radar.OpenLink", link);
+  },
+  /**
+   * PickMany marks the given open topics as picked (in each topic's suggested
+   * form when form is empty).
+   */
+  pickMany(ids: number[], form: string): Promise<number> {
+    return call("Radar.PickMany", ids, form);
   },
   /** Reports lists the weekly reviews, the latest first. */
   reports(): Promise<(Report | null)[]> {
@@ -817,6 +849,10 @@ export const Radar = {
    */
   testModel(m: Model): Promise<ModelTest> {
     return call("Radar.TestModel", m);
+  },
+  /** UnpickMany clears pending picks on the given picked topics. */
+  unpickMany(ids: number[]): Promise<number> {
+    return call("Radar.UnpickMany", ids);
   },
 } as const;
 

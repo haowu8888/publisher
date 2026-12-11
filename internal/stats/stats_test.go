@@ -78,4 +78,14 @@ func TestDailyGains(t *testing.T) {
 	if g := d.Works["p/new"].Gains; g["2026-12-09"] != 50 || g["2026-12-10"] != 30 {
 		t.Fatalf("gains = %v", g)
 	}
+	if err := s.MarkFull(at); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reopened.LastFull().Equal(at) {
+		t.Fatalf("LastFull = %v, want %v", reopened.LastFull(), at)
+	}
 }

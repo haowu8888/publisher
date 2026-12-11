@@ -247,7 +247,7 @@ func (r *Radar) crawl(ctx context.Context, now time.Time) {
 // now and then), and takes in its fresh stories.
 func (r *Radar) read(ctx context.Context, s Source, now time.Time) (failed bool) {
 	body, err := r.fetch(ctx, s)
-	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrXLimited) {
+	if err != nil && ctx.Err() == nil {
 		select {
 		case <-time.After(3 * time.Second):
 		case <-ctx.Done():
@@ -610,6 +610,124 @@ func (r *Radar) Picked(now time.Time) []TopicView {
 	out := r.view(ids, now)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].StatusAt.Before(out[j].StatusAt) })
 	return out
+}
+
+func (r *Radar) topicsByStatus(status string, now time.Time) []TopicView {
+	r.st.mu.Lock()
+	defer r.st.mu.Unlock()
+	var ids []int
+	for id, t := range r.st.s.Topics {
+		if t.Status == status {
+			ids = append(ids, id)
+		}
+	}
+	out := r.view(ids, now)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].StatusAt.After(out[j].StatusAt) })
+	return out
+}
+
+// Done returns the topics marked done, most recently finished first.
+func (r *Radar) Done(now time.Time) []TopicView { return r.topicsByStatus("done", now) }
+
+// Dismissed returns the topics marked dismissed, most recently ignored first.
+func (r *Radar) Dismissed(now time.Time) []TopicView { return r.topicsByStatus("dismissed", now) }
+
+// DismissMany marks the given open topics as dismissed in one save.
+func (r *Radar) DismissMany(ids []int, now time.Time) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	r.st.mu.Lock()
+	defer r.st.mu.Unlock()
+	n := 0
+	for _, id := range ids {
+		t := r.st.s.Topics[id]
+		if t == nil || t.Status != "open" {
+			continue
+		}
+		t.mark("dismissed", "")
+		t.StatusAt = now
+		n++
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, r.st.save(now)
+}
+
+// PickMany marks the given open topics as picked in form, or each topic's
+// suggested Form when form is empty, in one save.
+func (r *Radar) PickMany(ids []int, form string, now time.Time) (int, error) {
+	if form != "" && !slices.Contains(Forms, form) {
+		return 0, errors.New("要选做成什么：图文、新闻或日报")
+	}
+	r.st.mu.Lock()
+	defer r.st.mu.Unlock()
+	n := 0
+	for _, id := range ids {
+		t := r.st.s.Topics[id]
+		if t == nil || t.Status != "open" {
+			continue
+		}
+		p := form
+		if p == "" {
+			p = t.Form
+		}
+		if !slices.Contains(Forms, p) {
+			p = "图文"
+		}
+		t.mark("picked", p)
+		t.StatusAt = now
+		n++
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, r.st.save(now)
+}
+
+// UnpickMany clears pending Picks on the given picked topics in one save,
+// returning them to open (or done if another form was already made).
+func (r *Radar) UnpickMany(ids []int, now time.Time) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	r.st.mu.Lock()
+	defer r.st.mu.Unlock()
+	n := 0
+	for _, id := range ids {
+		t := r.st.s.Topics[id]
+		if t == nil || t.Status != "picked" {
+			continue
+		}
+		for _, p := range slices.Clone(t.Picks) {
+			t.mark("open", p)
+		}
+		t.StatusAt = now
+		n++
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, r.st.save(now)
+}
+
+// ClearDismissed deletes all dismissed topics and returns how many were
+// removed. Seen items keep their state so the same stories are not scored again.
+func (r *Radar) ClearDismissed(now time.Time) (int, error) {
+	r.st.mu.Lock()
+	defer r.st.mu.Unlock()
+	n := 0
+	for id, t := range r.st.s.Topics {
+		if t.Status == "dismissed" {
+			delete(r.st.s.Topics, id)
+			n++
+		}
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, r.st.save(now)
 }
 
 // Digest is the day's picks.

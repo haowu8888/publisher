@@ -48,10 +48,14 @@ var dayuStatements = map[string]string{
 	"含虚构演绎内容": "虚构演绎",
 }
 
-// dayuCategoryPick opens the category select and picks name.
+// dayuCategoryPick opens the category select and picks name. The mini video
+// form shows its other fields a few seconds after its title.
 func dayuCategoryPick(ctx context.Context, page *rod.Page, name string) error {
 	res, err := page.Timeout(evalTimeout).Eval(`async (name) => {
-		const field = [...document.querySelectorAll(".w-form-field")].find((f) => f.querySelector(":scope > label")?.textContent.includes("视频分类"));
+		let field;
+		for (const end = Date.now() + 10000; !field && Date.now() < end; await new Promise((r) => setTimeout(r, 500))) {
+			field = [...document.querySelectorAll(".w-form-field")].find((f) => f.querySelector(":scope > label")?.textContent.includes("视频分类"));
+		}
 		if (!field) return "未找到视频分类";
 		field.querySelector(".widgets-selects_container").click();
 		await new Promise((r) => setTimeout(r, 500));

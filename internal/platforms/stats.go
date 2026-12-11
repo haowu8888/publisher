@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,6 +84,76 @@ func statsTitle(s string) string {
 	return s
 }
 
+// statsPlatformKey carries *Platform into stats helpers so a platform that
+// checks login by opening a page does not open two tabs in a row.
+type statsPlatformKey struct{}
+
+// ReadStats verifies login and reads works and followers for p since since.
+// Cookie-based platforms check cookies without opening a tab; page-based
+// platforms open their stats page once and recognize the login page there.
+func (p *Platform) ReadStats(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+	if p.Stats == nil {
+		return nil, -1, errors.New("该平台暂不支持读取数据")
+	}
+	if p.Cookie != "" && p.LoginText == "" {
+		ok, err := p.CheckLogin(ctx, b)
+		if err != nil {
+			return nil, -1, err
+		}
+		if !ok {
+			return nil, -1, ErrNotLoggedIn
+		}
+		return p.Stats(ctx, b, since)
+	}
+	works, followers, err := p.Stats(context.WithValue(ctx, statsPlatformKey{}, p), b, since)
+	if err == nil && p.KeepSession {
+		KeepSessions(b)
+	}
+	return works, followers, err
+}
+
+func statsPlatform(ctx context.Context) *Platform {
+	p, _ := ctx.Value(statsPlatformKey{}).(*Platform)
+	return p
+}
+
+// pageLoggedIn reports whether page is on p's creator center rather than
+// a login page or showing LoginText.
+func (p *Platform) pageLoggedIn(page *rod.Page) bool {
+	if p == nil {
+		return true
+	}
+	info, err := page.Timeout(5 * time.Second).Info()
+	if err != nil || info == nil || !p.landedLoggedIn(info.URL) {
+		return false
+	}
+	if p.LoginText != "" {
+		res, err := page.Timeout(5*time.Second).Eval(`(text) => document.body && document.body.innerText.includes(text)`, p.LoginText)
+		if err == nil && res.Value.Bool() {
+			return false
+		}
+	}
+	return true
+}
+
+// pageRedirectedToLogin reports whether page has already left for a login
+// page (distinct host or LoginMark), without requiring LoggedInMark yet.
+func (p *Platform) pageRedirectedToLogin(page *rod.Page) bool {
+	if p == nil {
+		return false
+	}
+	info, err := page.Timeout(5 * time.Second).Info()
+	if err != nil || info == nil {
+		return false
+	}
+	u, err := url.Parse(info.URL)
+	home, _ := url.Parse(p.HomeURL)
+	if err == nil && home != nil && u.Host != "" && u.Host != home.Host {
+		return true
+	}
+	return p.LoginMark != "" && strings.Contains(info.URL, p.LoginMark)
+}
+
 // evalStats opens url and runs script, an async function of the since
 // time in seconds that resolves to the JSON of {works, followers}.
 func evalStats(ctx context.Context, b *browser.Browser, url, script string, since time.Time) ([]stats.Work, int64, error) {
@@ -93,8 +164,15 @@ func evalStats(ctx context.Context, b *browser.Browser, url, script string, sinc
 		return nil, -1, err
 	}
 	defer page.Close()
+	p := statsPlatform(ctx)
+	if p != nil && p.pageRedirectedToLogin(page) {
+		return nil, -1, ErrNotLoggedIn
+	}
 	res, err := page.Eval(script, since.Unix())
 	if err != nil {
+		if p != nil && !p.pageLoggedIn(page) {
+			return nil, -1, ErrNotLoggedIn
+		}
 		return nil, -1, err
 	}
 	var out struct {
@@ -299,6 +377,24 @@ func capture(ctx context.Context, b *browser.Browser, url string, matches []stri
 	if err := page.Navigate(url); err != nil {
 		return nil, err
 	}
+	p := statsPlatform(ctx)
+	if p != nil {
+		// Check quickly after load so a login redirect fails right away instead
+		// of waiting the full first-page timeout.
+		select {
+		case <-arrived:
+			select {
+			case arrived <- struct{}{}:
+			default:
+			}
+		case <-time.After(4 * time.Second):
+			if p.pageRedirectedToLogin(page) {
+				return nil, ErrNotLoggedIn
+			}
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	snapshot := func() map[string][]string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -310,15 +406,21 @@ func capture(ctx context.Context, b *browser.Browser, url string, matches []stri
 	}
 	// The first page of the list comes with the page itself.
 	wait := 20 * time.Second
-	for range 15 {
+	for i := range 15 {
 		select {
 		case <-arrived:
 			// Let what loads alongside it come in too.
 			time.Sleep(time.Second)
 		case <-time.After(wait):
+			if p != nil && i == 0 && !p.pageLoggedIn(page) {
+				return nil, ErrNotLoggedIn
+			}
 			return snapshot(), nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		}
+		if i == 0 && p != nil && p.pageRedirectedToLogin(page) && len(snapshot()) == 0 {
+			return nil, ErrNotLoggedIn
 		}
 		if enough(snapshot()) {
 			return snapshot(), nil

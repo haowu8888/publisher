@@ -48,15 +48,14 @@ type RadarInfo struct {
 	radar.Overview
 	Settings radar.Settings `json:"settings"`
 	BuiltIn  RadarBuiltIn   `json:"builtIn"`
-	// Browser is whether agent-browser-cli was found, for X and Linux.do.
+	// Browser is whether agent-browser-cli was found, for sources read through Chrome (e.g. Linux.do).
 	Browser bool `json:"browser"`
 }
 
 // RadarBuiltIn is what the settings start from.
 type RadarBuiltIn struct {
-	Sources   []radar.Source    `json:"sources"`
-	XAccounts []string          `json:"xAccounts"`
-	Prompts   map[string]string `json:"prompts"`
+	Sources []radar.Source    `json:"sources"`
+	Prompts map[string]string `json:"prompts"`
 }
 
 var browserFound = radar.FindBrowser()
@@ -92,12 +91,10 @@ func newRadar(path string, data *Data, s *store.Store) (*Radar, error) {
 
 // Info returns the topics, the day's picks, the sources and the settings.
 func (x *Radar) Info() RadarInfo {
-	srcs := append([]radar.Source{}, radar.Sources...)
-	srcs = append(srcs, radar.XSources(radar.XAccounts)...)
 	return RadarInfo{
 		Overview: x.r.Overview(time.Now()),
 		Settings: x.r.Settings().Public(),
-		BuiltIn:  RadarBuiltIn{Sources: srcs, XAccounts: radar.XAccounts, Prompts: map[string]string{"scoring": radar.ScoringPrompt, "report": radar.ReportPrompt}},
+		BuiltIn:  RadarBuiltIn{Sources: radar.Sources, Prompts: map[string]string{"scoring": radar.ScoringPrompt, "report": radar.ReportPrompt}},
 		Browser:  browserFound != nil,
 	}
 }
@@ -112,6 +109,43 @@ func (x *Radar) Mark(id int, status, pick string) (radar.TopicView, error) {
 		x.changed()
 	}
 	return t, err
+}
+
+// DismissMany marks the given open topics as dismissed.
+func (x *Radar) DismissMany(ids []int) (int, error) {
+	n, err := x.r.DismissMany(ids, time.Now())
+	if err == nil && n > 0 {
+		x.changed()
+	}
+	return n, err
+}
+
+// PickMany marks the given open topics as picked (in each topic's suggested
+// form when form is empty).
+func (x *Radar) PickMany(ids []int, form string) (int, error) {
+	n, err := x.r.PickMany(ids, form, time.Now())
+	if err == nil && n > 0 {
+		x.changed()
+	}
+	return n, err
+}
+
+// UnpickMany clears pending picks on the given picked topics.
+func (x *Radar) UnpickMany(ids []int) (int, error) {
+	n, err := x.r.UnpickMany(ids, time.Now())
+	if err == nil && n > 0 {
+		x.changed()
+	}
+	return n, err
+}
+
+// ClearDismissed deletes all dismissed topics.
+func (x *Radar) ClearDismissed() (int, error) {
+	n, err := x.r.ClearDismissed(time.Now())
+	if err == nil && n > 0 {
+		x.changed()
+	}
+	return n, err
 }
 
 // Run reads the sources and scores the new stories now, in the background.

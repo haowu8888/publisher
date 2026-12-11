@@ -48,8 +48,6 @@ type Settings struct {
 	// Off are the built-in sources turned off; Extra the user's feeds.
 	Off   []string `json:"off"`
 	Extra []Source `json:"extra"`
-	// XAccounts empty reads XAccounts.
-	XAccounts []string `json:"xAccounts"`
 	// Token lets the writing skills and the toolbox use the radar's HTTP
 	// API (see Serve).
 	Token string `json:"token,omitempty"`
@@ -87,9 +85,6 @@ func (s Settings) Defaults() Settings {
 	if s.Extra == nil {
 		s.Extra = []Source{}
 	}
-	if s.XAccounts == nil {
-		s.XAccounts = []string{}
-	}
 	return s
 }
 
@@ -116,19 +111,11 @@ func (s Settings) Model(purpose string) *Model {
 	return nil
 }
 
-// Accounts are the X accounts read.
-func (s Settings) Accounts() []string {
-	if len(s.XAccounts) > 0 {
-		return s.XAccounts
-	}
-	return XAccounts
-}
-
-// Read lists the sources read: the built-in ones not turned off, X's, and
-// the user's own.
+// Read lists the sources read: the built-in ones not turned off and the
+// user's own.
 func (s Settings) Read() []Source {
 	var out []Source
-	for _, x := range append(slices.Clone(Sources), XSources(s.Accounts())...) {
+	for _, x := range Sources {
 		if !slices.Contains(s.Off, x.ID) {
 			out = append(out, x)
 		}
@@ -146,7 +133,6 @@ var (
 	// hasScheme is an address starting with its scheme ("javascript:");
 	// one without (rsshub.app/…) is taken as https.
 	hasScheme = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:`)
-	xName     = regexp.MustCompile(`^\w{1,15}$`)
 )
 
 // Merge takes the page's settings into old: a model whose key comes empty
@@ -231,24 +217,6 @@ func Merge(old, in Settings) (Settings, error) {
 		extra = append(extra, x)
 	}
 	s.Extra = extra
-	var accounts []string
-	for _, a := range s.XAccounts {
-		a = strings.TrimPrefix(strings.TrimSpace(a), "@")
-		if a == "" || slices.Contains(accounts, a) {
-			continue
-		}
-		if !xName.MatchString(a) {
-			return old, fmt.Errorf("X 账号名「%s」只能是字母、数字和下划线，最长 15 个字", a)
-		}
-		accounts = append(accounts, a)
-	}
-	if len(accounts) > 40 {
-		return old, errors.New("X 账号最多 40 个")
-	}
-	s.XAccounts = accounts
-	if s.XAccounts == nil {
-		s.XAccounts = []string{}
-	}
 	return s, nil
 }
 

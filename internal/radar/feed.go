@@ -171,34 +171,6 @@ func ParseHFPapers(body string) ([]Item, error) {
 	return out, nil
 }
 
-// ParseX reads the posts xScript (browser.go) gathered from X's search:
-// each a story, its title the author and its text's first line.
-func ParseX(body string) ([]Item, error) {
-	var posts []struct {
-		User, Time, Link, Text string
-	}
-	if err := json.Unmarshal([]byte(body), &posts); err != nil {
-		return nil, err
-	}
-	var out []Item
-	for _, p := range posts {
-		if p.Text == "" || p.Link == "" {
-			continue
-		}
-		line := ""
-		for _, l := range strings.Split(p.Text, "\n") {
-			if line = strings.TrimSpace(l); line != "" {
-				break
-			}
-		}
-		if r := []rune(line); len(r) > 90 {
-			line = string(r[:90]) + "…"
-		}
-		out = append(out, Item{Title: p.User + "：" + line, URL: "https://x.com" + p.Link, Summary: cut(p.Text, 400), Time: parseTime(p.Time)})
-	}
-	return out, nil
-}
-
 // Parse reads a source's page by its kind.
 func Parse(kind, body string) ([]Item, error) {
 	switch kind {
@@ -206,8 +178,6 @@ func Parse(kind, body string) ([]Item, error) {
 		return ParseAnthropic(body), nil
 	case "hf-papers":
 		return ParseHFPapers(body)
-	case "x":
-		return ParseX(body)
 	}
 	return ParseFeed(body), nil
 }

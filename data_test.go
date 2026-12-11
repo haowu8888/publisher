@@ -57,3 +57,19 @@ func TestGroupWorks(t *testing.T) {
 		t.Fatalf("first group = %+v", g)
 	}
 }
+
+func TestFailedStatsPlatforms(t *testing.T) {
+	runs := map[string]stats.Run{}
+	for _, p := range allStatsPlatforms() {
+		runs[p.ID] = stats.Run{At: time.Now(), Works: 1}
+	}
+	if got := failedStatsPlatforms(runs); len(got) != 0 {
+		t.Fatalf("expected none failed, got %d", len(got))
+	}
+	runs["bilibili"] = stats.Run{At: time.Now(), Error: "timeout"}
+	delete(runs, "douyin")
+	got := failedStatsPlatforms(runs)
+	if len(got) != 2 {
+		t.Fatalf("got %d failed, want 2", len(got))
+	}
+}

@@ -394,7 +394,19 @@ func shImagesUploaded(ctx context.Context, editor *rod.Element, j Job) error {
 // shCover sets the cover in the dialog 上传图片 opens: the picture at path
 // is uploaded in its 本地上传 tab, where it is then picked; without one,
 // the body's first picture is picked in 正文图片. 确定 takes it as it is.
+// 确定 stores the picture again on the server, which now and then leaves
+// the cover empty (2026-12-11), so a second try follows then.
 func shCover(ctx context.Context, page *rod.Page, path string) error {
+	err := shCoverOnce(ctx, page, path)
+	if errors.Is(err, errShCoverStale) {
+		err = shCoverOnce(ctx, page, path)
+	}
+	return err
+}
+
+var errShCoverStale = errors.New("封面没有更新")
+
+func shCoverOnce(ctx context.Context, page *rod.Page, path string) error {
 	if _, err := page.Timeout(evalTimeout).Eval(`() => {
 		const open = document.querySelector(".cover-button .upload-file");
 		if (!open?.getClientRects().length) document.querySelector(".cover-button .change-cover")?.click();
@@ -431,7 +443,7 @@ func shCover(ctx context.Context, page *rod.Page, path string) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return errors.New("封面没有更新")
+			return errShCoverStale
 		}
 		if err := sleep(ctx, time.Second); err != nil {
 			return err

@@ -122,3 +122,17 @@ func TestDayuMiniRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestEscapeBarePercent(t *testing.T) {
+	for in, want := range map[string]string{
+		"?title=%E6%9A%B4%20245%":   "?title=%E6%9A%B4%20245%25",
+		"?title=50%%E6%9A%B4":       "?title=50%25%E6%9A%B4",
+		"?title=5%g&x=1":            "?title=5%25g&x=1",
+		"?title=a%2":                "?title=a%252",
+		"?title=%E6%9A%B4&umsid=ab": "?title=%E6%9A%B4&umsid=ab",
+	} {
+		if got := escapeBarePercent(in); got != want {
+			t.Errorf("escapeBarePercent(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

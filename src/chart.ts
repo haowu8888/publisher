@@ -48,9 +48,16 @@ export function drawBars(box: HTMLElement, month: Day[], names: Record<string, s
     const rr = Math.min(r, y0 - y1);
     return `M${x},${y0} L${x},${y1 + rr} Q${x},${y1} ${x + rr},${y1} L${x + bw - rr},${y1} Q${x + bw},${y1} ${x + bw},${y1 + rr} L${x + bw},${y0} Z`;
   };
-  const labels = [0, Math.floor(month.length / 2), month.length - 1];
+  const step = Math.max(1, Math.floor((month.length - 1) / 5));
+  const labels = [...new Set([...Array.from({ length: 6 }, (_, k) => Math.min(month.length - 1, k * step)), month.length - 1])];
   box.innerHTML = `<svg class="bars" viewBox="0 0 ${W} ${H}" role="img" aria-label="近 30 天每日新增播放">
-    ${[0, max / 2, max].map((t) => `<line class="grid" x1="${left}" x2="${W}" y1="${y(t)}" y2="${y(t)}"/><text class="axis" x="${left - 6}" y="${y(t) + 4}" text-anchor="end">${count(t)}</text>`).join("")}
+    <defs>
+      <linearGradient id="bar-grad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.95"/>
+        <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.52"/>
+      </linearGradient>
+    </defs>
+    ${[0, max / 2, max].map((t) => `<line class="grid${t === 0 ? " base" : ""}" x1="${left}" x2="${W}" y1="${y(t)}" y2="${y(t)}"/><text class="axis" x="${left - 6}" y="${y(t) + 4}" text-anchor="end">${count(t)}</text>`).join("")}
     ${month
       .map((d, i) => `<g class="col" data-i="${i}"><rect class="hit" x="${left + i * band}" y="${top}" width="${band}" height="${H - top}"/><path class="bar" d="${bar(left + i * band + (band - bw) / 2, d.views)}"/></g>`)
       .join("")}

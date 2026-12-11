@@ -53,7 +53,6 @@ func newRadar(t *testing.T, feeds map[string]string, ask Asker) *Radar {
 		t.Fatal(err)
 	}
 	r.ask = ask
-	r.st.s.Settings.Off = []string{"x"}
 	return r
 }
 
@@ -238,15 +237,12 @@ func TestMarkAndRecheck(t *testing.T) {
 
 func TestSettingsMerge(t *testing.T) {
 	old := Settings{Models: []Model{{ID: "a", Name: "A", Base: "http://relay/v1", Key: "k1", Model: "luna"}}, Use: map[string]string{"scoring": "a"}, Token: "tok"}.Defaults()
-	s, err := Merge(old, Settings{Models: []Model{{ID: "a", Name: "A", Base: "http://relay/v1/", Model: "sol"}, {Name: "B", Base: "https://x/v1", Key: "k2", Model: "m"}}, Use: map[string]string{"scoring": "a", "report": "nope"}, XAccounts: []string{"@sama", "sama", "karpathy"}}.Defaults())
+	s, err := Merge(old, Settings{Models: []Model{{ID: "a", Name: "A", Base: "http://relay/v1/", Model: "sol"}, {Name: "B", Base: "https://x/v1", Key: "k2", Model: "m"}}, Use: map[string]string{"scoring": "a", "report": "nope"}}.Defaults())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.Models[0].Key != "k1" || s.Models[0].Base != "http://relay/v1" || s.Models[1].ID == "" || s.Use["report"] != "" || s.Token != "tok" {
 		t.Fatalf("merged = %+v", s)
-	}
-	if strings.Join(s.Accounts(), ",") != "sama,karpathy" {
-		t.Fatalf("accounts = %v", s.Accounts())
 	}
 	if p := s.Public(); p.Models[0].Key != "" || !p.Models[0].HasKey || p.Token != "" {
 		t.Fatalf("public = %+v", p)
@@ -260,7 +256,6 @@ func TestSettingsMerge(t *testing.T) {
 	for _, bad := range []Settings{
 		{Models: []Model{{Name: "x", Base: "ftp://a", Key: "k", Model: "m"}}},
 		{DigestAt: "7:30"},
-		{XAccounts: []string{"bad name!"}},
 		{Extra: []Source{{Name: "x", URL: "javascript:alert(1)"}}},
 	} {
 		if _, err := Merge(old, bad); err == nil {
@@ -280,10 +275,6 @@ func TestParse(t *testing.T) {
 	}
 	if !AboutAI("Nvidia profits soar", "") || AboutAI("小米发布新款汽车", "") {
 		t.Fatal("aboutAI")
-	}
-	x, err := ParseX(`[{"user":"@OpenAI","time":"2026-12-09T21:01:40.000Z","link":"/OpenAI/status/1","text":"Introducing GPT-7\nMore later"},{"user":"@x","link":"","text":""}]`)
-	if err != nil || len(x) != 1 || x[0].Title != "@OpenAI：Introducing GPT-7" || x[0].URL != "https://x.com/OpenAI/status/1" {
-		t.Fatalf("x = %+v %v", x, err)
 	}
 	page := `<a href="/news/announcements">Announcements</a><a class="c" href="/news/claude-7"><h3>Introducing Claude 7 today</h3><p>Our best model yet, for everyone.</p></a>`
 	if a := ParseAnthropic(page); len(a) != 1 || a[0].Title != "Introducing Claude 7 today" || !a[0].Time.IsZero() {
@@ -371,5 +362,57 @@ func TestWeekReport(t *testing.T) {
 	again, _ := r.MakeReport(context.Background(), from, from, until, d, now.Add(time.Hour), false)
 	if !again.CreatedAt.Equal(rep.CreatedAt) || len(r.Reports()) != 1 {
 		t.Fatal("made twice")
+	}
+}
+
+func TestDoneAndDismissMany(t *testing.T) {
+	r := newRadar(t, nil, nil)
+	r.st.s.Topics[1] = &Topic{ID: 1, Title: "A", Form: "图文", Status: "open", FirstAt: now.Add(-2 * time.Hour)}
+	r.st.s.Topics[2] = &Topic{ID: 2, Title: "B", Form: "图文", Status: "picked", Picks: []string{"图文"}, FirstAt: now.Add(-3 * time.Hour)}
+	r.st.s.Topics[3] = &Topic{ID: 3, Title: "C", Form: "新闻", Status: "open", FirstAt: now.Add(-4 * time.Hour)}
+	if _, err := r.Mark(1, "done", "图文", now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Mark(2, "done", "图文", now); err != nil {
+		t.Fatal(err)
+	}
+	done := r.Done(now)
+	if len(done) != 2 || done[0].ID != 2 || done[1].ID != 1 {
+		t.Fatalf("done = %+v", done)
+	}
+	// DismissMany skips already done/missing topics and marks only open ones.
+	n, err := r.DismissMany([]int{1, 3, 99}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || r.st.s.Topics[3].Status != "dismissed" || r.st.s.Topics[1].Status != "done" {
+		t.Fatalf("n = %d topics = %+v", n, r.st.s.Topics)
+	}
+	dismissed := r.Dismissed(now)
+	if len(dismissed) != 1 || dismissed[0].ID != 3 {
+		t.Fatalf("dismissed = %+v", dismissed)
+	}
+	cleared, err := r.ClearDismissed(now)
+	if err != nil || cleared != 1 || len(r.Dismissed(now)) != 0 {
+		t.Fatalf("cleared = %d err = %v remaining = %+v", cleared, err, r.Dismissed(now))
+	}
+	// PickMany picks only open topics, using each topic's suggested Form.
+	r.st.s.Topics[4] = &Topic{ID: 4, Title: "D", Form: "新闻", Status: "open", FirstAt: now.Add(-time.Hour)}
+	r.st.s.Topics[5] = &Topic{ID: 5, Title: "E", Form: "日报", Status: "open", FirstAt: now.Add(-2 * time.Hour)}
+	pickedN, err := r.PickMany([]int{1, 4, 5}, "", now)
+	if err != nil || pickedN != 2 {
+		t.Fatalf("pickedN = %d err = %v", pickedN, err)
+	}
+	if r.st.s.Topics[4].Pick != "新闻" || r.st.s.Topics[5].Pick != "日报" || r.st.s.Topics[1].Status != "done" {
+		t.Fatalf("topics = %+v", r.st.s.Topics)
+	}
+	// Topic with an already-made form falls back to done; pure picked returns to open.
+	r.st.s.Topics[4].Made = []string{"图文"}
+	unpicked, err := r.UnpickMany([]int{1, 4, 5}, now)
+	if err != nil || unpicked != 2 {
+		t.Fatalf("unpicked = %d err = %v", unpicked, err)
+	}
+	if r.st.s.Topics[4].Status != "done" || r.st.s.Topics[5].Status != "open" || len(r.Picked(now)) != 0 {
+		t.Fatalf("after unpick = %+v", r.st.s.Topics)
 	}
 }

@@ -5,12 +5,7 @@
 // It keeps its state in radar.json beside the app's data.json.
 package radar
 
-import (
-	"fmt"
-	"net/url"
-	"regexp"
-	"strings"
-)
+import "regexp"
 
 // Source is a place the radar reads.
 type Source struct {
@@ -25,12 +20,12 @@ type Source struct {
 	// Primary is the company or lab itself, so its stories can be checked
 	// at the source.
 	Primary bool `json:"primary,omitempty"`
-	// Kind is how to read the page: a feed unless "anthropic", "hf-papers"
-	// or "x" (see Parse).
+	// Kind is how to read the page: a feed unless "anthropic" or "hf-papers"
+	// (see Parse).
 	Kind string `json:"kind,omitempty"`
 	// Browser sources are read through the user's own Chrome (browser.go):
-	// Linux.do sits behind Cloudflare, which turns programs away; X needs
-	// the user's login. Feed is the path fetched in the page.
+	// e.g. Linux.do sits behind Cloudflare, which turns programs away. Feed
+	// is the path fetched in the page.
 	Browser bool   `json:"browser,omitempty"`
 	Feed    string `json:"feed,omitempty"`
 	// Own is a feed the user added.
@@ -96,47 +91,6 @@ var Sources = []Source{
 	{ID: "ifanr", Name: "爱范儿", Region: "中国", Group: "中文", URL: "https://www.ifanr.com/feed", Filter: true},
 	{ID: "sspai", Name: "少数派", Region: "中国", Group: "中文", URL: "https://sspai.com/feed", Filter: true},
 	{ID: "infoq", Name: "InfoQ 中文", Region: "中国", Group: "中文", URL: "https://www.infoq.cn/feed", Filter: true},
-}
-
-// XAccounts are the accounts whose posts X's source reads, out of the box.
-var XAccounts = []string{
-	"OpenAI", "OpenAIDevs", "AnthropicAI", "claudeai", "GoogleDeepMind", "GoogleAI", "GeminiApp", "AIatMeta",
-	"MistralAI", "deepseek_ai", "Alibaba_Qwen", "Kimi_Moonshot", "Zai_org", "MiniMax__AI", "xai", "perplexity_ai",
-	"cursor_ai", "huggingface", "sama", "karpathy", "demishassabis", "AndrewYNg",
-	// People who break the news: leaks, launches spotted early, papers.
-	"testingcatalog", "btibor91", "kimmonismus", "rowancheung", "_akhaliq", "op7418", "dotey", "swyx",
-}
-
-// xChunk is how many accounts one X search takes: its results page shows
-// the latest few dozen posts, which a few busy accounts would fill alone;
-// and each search counts against X's limit.
-const xChunk = 15
-
-// XSources are X's sources for accounts: searches for their latest posts
-// (from the companies and people themselves, so first-hand), fifteen
-// accounts each, with ids x, x2, x3…; and X 热帖, the most liked posts about AI of
-// the last two days, from anyone.
-func XSources(accounts []string) []Source {
-	var out []Source
-	for i := 0; i < len(accounts); i += xChunk {
-		part := accounts[i:min(i+xChunk, len(accounts))]
-		q := make([]string, len(part))
-		for j, a := range part {
-			q[j] = "from:" + strings.TrimPrefix(a, "@")
-		}
-		id, name := "x", "X 账号"
-		if n := i/xChunk + 1; n > 1 {
-			id, name = fmt.Sprintf("x%d", n), fmt.Sprintf("X 账号（%d）", n)
-		}
-		out = append(out, Source{
-			ID: id, Name: name, Region: "全球", Group: "社区", Kind: "x", Primary: true, Browser: true,
-			URL: "https://x.com/search?q=" + url.QueryEscape("("+strings.Join(q, " OR ")+") -filter:replies") + "&f=live",
-		})
-	}
-	return append(out, Source{
-		ID: "xhot", Name: "X 热帖", Region: "全球", Group: "社区", Kind: "x", Browser: true, Filter: true,
-		URL: "https://x.com/search?q=" + url.QueryEscape("(AI OR OpenAI OR Anthropic OR Claude OR Gemini OR ChatGPT OR LLM OR DeepSeek OR Nvidia) min_faves:2000 -filter:replies within_time:2d") + "&f=top",
-	})
 }
 
 var (

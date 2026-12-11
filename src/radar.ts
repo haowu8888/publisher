@@ -9,8 +9,9 @@ import { esc } from "./util";
 
 const PICKS = ["图文", "新闻", "日报"];
 
-type Host = { toast: (msg: string, bad?: boolean) => void; render: () => void };
-let host: Host = { toast: () => {}, render: () => {} };
+type AskFn = (msg: string, opts?: { title?: string; ok?: string; cancel?: string; danger?: boolean }) => Promise<boolean>;
+type Host = { toast: (msg: string, bad?: boolean) => void; render: () => void; ask: AskFn };
+let host: Host = { toast: () => {}, render: () => {}, ask: async () => false };
 
 const s = {
   info: null as RadarInfo | null,
@@ -19,6 +20,21 @@ const s = {
   form: "",
   query: "",
   hideDone: true,
+  minScore: 0,
+  hours: 0,
+  region: "",
+  primaryOnly: false,
+  multiOnly: false,
+  sort: "score" as "score" | "time" | "outlets",
+  compact: localStorage.getItem("radar.compact") !== "0",
+  digestOpen: true,
+  restOpen: true,
+  pickedOpen: true,
+  doneOpen: false,
+  dismissedOpen: false,
+  openReports: null as Set<string> | null,
+  repShowEmpty: false,
+  expanded: new Set<number>(),
   shown: 20,
   draft: null as RadarSettings | null,
   testing: {} as Record<string, { ok: boolean; ms?: number; reply?: string; error?: string } | "…">,
@@ -35,16 +51,32 @@ export async function loadRadar() {
 }
 
 // radarUpdated keeps the page current; the settings draft stays, with what
-// was typed in the form and not saved yet (the page is drawn again).
-export function takeRadar(info: RadarInfo) {
+// was typed in the form and not saved yet. Returns true when only the
+// in-progress status changed on the topics list so the caller can patch
+// the status bar instead of redrawing the list mid-browse.
+export function takeRadar(info: RadarInfo): boolean {
+  const progressOnly = !!(s.info?.running && info.running && s.tab === "topics");
   collect();
   s.info = info;
+  return progressOnly;
+}
+
+export function updateRadarStatus(): boolean {
+  const el = document.querySelector<HTMLElement>("#view .view-head .r-status");
+  if (!el) return false;
+  const st = statusMarkup(s.info);
+  el.className = st.cls;
+  el.innerHTML = st.html;
+  return true;
 }
 
 export const radarBusy = () => !!s.info?.running;
 
 export async function loadReports() {
   s.reports = (await Radar.reports()).filter((r): r is Report => !!r);
+  if (!s.openReports) {
+    s.openReports = new Set(s.reports.length ? [s.reports[0]!.week] : []);
+  }
 }
 
 const when = (iso?: string) => {
@@ -58,59 +90,181 @@ const md = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8,
 
 // ---- 选题 ----
 
+function statusMarkup(r: RadarInfo | null) {
+  const mins = r?.started ? Math.floor((Date.now() - new Date(r.started).getTime()) / 60000) : 0;
+  const status = r ? (r.running ? `正在抓取：${r.progress || "…"}${mins ? `（已 ${mins} 分钟）` : ""}` : r.lastRun ? `抓取于 ${when(r.lastRun)}` : "") : "";
+  const detail = r?.running ? (r.detail ?? []) : r?.lastError ? [`上次出错：${r.lastError}`] : [];
+  const pop = detail.length ? `<span class="r-pop">${detail.map((x) => `<span>${esc(x)}</span>`).join("")}</span>` : "";
+  return { cls: `muted r-status ${detail.length ? "has" : ""}`, html: `<small>${esc(status)}</small>${pop}` };
+}
+
 export function topicsPage() {
   const r = s.info;
   const tabs = `<div class="kind-tabs inline">
       <button class="${s.tab === "topics" ? "active" : ""}" data-rtab="topics">选题</button>
       <button class="${s.tab === "settings" ? "active" : ""}" data-rtab="settings">雷达设置</button></div>`;
-  const mins = r?.started ? Math.floor((Date.now() - new Date(r.started).getTime()) / 60000) : 0;
-  const status = r ? (r.running ? `正在抓取：${r.progress || "…"}${mins ? `（已 ${mins} 分钟）` : ""}` : r.lastRun ? `抓取于 ${when(r.lastRun)}` : "") : "";
-  const detail = r?.running ? (r.detail ?? []) : r?.lastError ? [`上次出错：${r.lastError}`] : [];
-  const pop = detail.length ? `<span class="r-pop">${detail.map((x) => `<span>${esc(x)}</span>`).join("")}</span>` : "";
-  const head = `<div class="view-head"><h2>选题</h2>${tabs}<span class="muted r-status ${detail.length ? "has" : ""}"><small>${esc(status)}</small>${pop}</span>
+  const st = statusMarkup(r);
+  const head = `<div class="view-head"><h2>选题</h2>${tabs}<span class="${st.cls}">${st.html}</span>
     <button data-ract="run" ${r?.running ? "disabled" : ""} title="读一遍全部信息源，让模型合并、打分新报道，约几分钟">立即抓取</button></div>`;
   if (!r) return `${head}<div class="view-body"><p class="muted">正在加载…</p></div>`;
   return `${head}<div class="view-body">${s.tab === "settings" ? settingsBody() : topicsBody(r)}</div>`;
 }
 
-const matches = (t: TopicView) =>
-  (!s.form || t.form === s.form) &&
-  (!s.hideDone || !t.doneBefore) &&
-  (!s.query || `${t.title} ${t.summary} ${t.reports.map((x) => x.title).join(" ")}`.toLowerCase().includes(s.query.toLowerCase()));
+const outletCount = (t: TopicView) => new Set(t.reports.map((x) => x.source)).size;
+const isZhRegion = (reg?: string) => reg === "中国" || reg === "中国香港";
+
+const matches = (t: TopicView) => {
+  if (s.form && t.form !== s.form) return false;
+  if (s.hideDone && t.doneBefore) return false;
+  if (s.minScore && t.score < s.minScore) return false;
+  if (s.hours && Date.now() - Date.parse(t.firstAt) > s.hours * 3600_000) return false;
+  if (s.region === "zh" && !t.reports.some((x) => isZhRegion(x.region))) return false;
+  if (s.region === "overseas" && !t.reports.some((x) => x.region && !isZhRegion(x.region))) return false;
+  if (s.region && s.region !== "zh" && s.region !== "overseas" && !t.reports.some((x) => x.region === s.region)) return false;
+  if (s.primaryOnly && !t.reports.some((x) => x.primary)) return false;
+  if (s.multiOnly && outletCount(t) < 2) return false;
+  if (s.query && !`${t.title} ${t.summary} ${t.reports.map((x) => `${x.source} ${x.region} ${x.title}`).join(" ")}`.toLowerCase().includes(s.query.toLowerCase())) return false;
+  return true;
+};
+
+const cmpTopics = (a: TopicView, b: TopicView) => {
+  if (s.sort === "time") return Date.parse(b.firstAt) - Date.parse(a.firstAt) || b.score - a.score;
+  if (s.sort === "outlets") return outletCount(b) - outletCount(a) || b.score - a.score;
+  return b.score - a.score || Date.parse(b.firstAt) - Date.parse(a.firstAt);
+};
+
+function filteredDigest(r: RadarInfo) {
+  return (r.digest?.topics ?? []).filter((t) => t.status === "open" && matches(t)).sort(cmpTopics);
+}
+
+function filteredRest(r: RadarInfo) {
+  const inDigest = new Set((r.digest?.topics ?? []).map((t) => t.id));
+  const pickedIds = new Set(r.picked.map((t) => t.id));
+  return r.topics.filter((t) => t.status === "open" && !inDigest.has(t.id) && !pickedIds.has(t.id) && matches(t)).sort(cmpTopics);
+}
 
 function topicsBody(r: RadarInfo) {
   const digestAll = r.digest?.topics ?? [];
-  const inDigest = new Set(digestAll.map((t) => t.id));
   const picked = r.picked;
-  const pickedIds = new Set(picked.map((t) => t.id));
-  // Picked ones wait under 已选待做; done and dismissed ones are gone.
-  const digest = digestAll.filter((t) => t.status === "open" && matches(t));
-  const rest = r.topics.filter((t) => t.status === "open" && !inDigest.has(t.id) && !pickedIds.has(t.id) && matches(t));
+  const done = r.done ?? [];
+  const dismissed = r.dismissed ?? [];
+  const digest = filteredDigest(r);
+  const rest = filteredRest(r);
+  const regions = [...new Set([...digestAll, ...r.topics].flatMap((t) => t.reports.map((x) => x.region)).filter(Boolean))].sort();
   const chip = (v: string, label: string) => `<button class="chip ${s.form === v ? "on" : ""}" data-rform="${v}">${label}</button>`;
   const failing = r.sources.filter((x) => x.error);
+  const hasFilter = !!(s.form || s.query || !s.hideDone || s.minScore || s.hours || s.region || s.primaryOnly || s.multiOnly);
+  const listCls = `topics${s.compact ? " compact" : ""}`;
   return `<div class="r-toolbar">
-      <div class="chips">${chip("", "全部")}${PICKS.map((p) => chip(p, p)).join("")}</div>
-      <input id="r-search" type="search" placeholder="搜索选题、报道" value="${esc(s.query)}">
-      <label class="r-check"><input id="r-hide" type="checkbox" ${s.hideDone ? "checked" : ""}> 隐藏可能做过的</label>
+      <div class="r-row">
+        <div class="chips">${chip("", "全部")}${PICKS.map((p) => chip(p, p)).join("")}</div>
+        <input id="r-search" type="search" placeholder="搜索选题、报道、来源" value="${esc(s.query)}">
+        <span class="spacer"></span>
+        <button class="chip ${s.compact ? "on" : ""}" data-ract="compact" title="只看标题和标签，点单条「详情」可单独展开">精简模式</button>
+      </div>
+      <div class="r-row r-filters">
+        <select id="r-minscore" title="按最低综合分筛选">
+          <option value="0" ${s.minScore === 0 ? "selected" : ""}>全部分数</option>
+          <option value="70" ${s.minScore === 70 ? "selected" : ""}>≥ 70 分</option>
+          <option value="80" ${s.minScore === 80 ? "selected" : ""}>≥ 80 分</option>
+          <option value="85" ${s.minScore === 85 ? "selected" : ""}>≥ 85 分</option>
+        </select>
+        <select id="r-hours" title="按首次报道时间筛选">
+          <option value="0" ${s.hours === 0 ? "selected" : ""}>近 3 天</option>
+          <option value="12" ${s.hours === 12 ? "selected" : ""}>近 12 小时</option>
+          <option value="24" ${s.hours === 24 ? "selected" : ""}>近 24 小时</option>
+          <option value="48" ${s.hours === 48 ? "selected" : ""}>近 48 小时</option>
+        </select>
+        <select id="r-region" title="按报道来源地区筛选">
+          <option value="" ${s.region === "" ? "selected" : ""}>全部地区</option>
+          <option value="zh" ${s.region === "zh" ? "selected" : ""}>国内中文</option>
+          <option value="overseas" ${s.region === "overseas" ? "selected" : ""}>海外来源</option>
+          ${regions.map((reg) => `<option value="${esc(reg)}" ${s.region === reg ? "selected" : ""}>${esc(reg)}</option>`).join("")}
+        </select>
+        <select id="r-sort" title="排序方式">
+          <option value="score" ${s.sort === "score" ? "selected" : ""}>按综合分</option>
+          <option value="time" ${s.sort === "time" ? "selected" : ""}>按最新时间</option>
+          <option value="outlets" ${s.sort === "outlets" ? "selected" : ""}>按来源数</option>
+        </select>
+        <label class="r-check"><input id="r-hide" type="checkbox" ${s.hideDone ? "checked" : ""}> 隐藏可能做过的</label>
+        <label class="r-check"><input id="r-primary" type="checkbox" ${s.primaryOnly ? "checked" : ""}> 仅官方</label>
+        <label class="r-check"><input id="r-multi" type="checkbox" ${s.multiOnly ? "checked" : ""}> 多家报道</label>
+        ${hasFilter ? `<button class="ghost sm" data-ract="reset-filter">重置</button>` : ""}
+      </div>
     </div>
     <div class="r-split">
       <div>
-        <div class="section"><h3>今日选题 <small class="muted">${r.digest ? `${md(r.digest.date)} 早上选出` : `每天 ${esc(r.settings.digestAt)} 选出，今天的还没到`}</small></h3>${
-          digest.length ? `<ul class="topics">${digest.map(item).join("")}</ul>` : `<p class="muted">${r.digest ? (digestAll.some((t) => t.status === "open") ? "没有符合筛选的。" : "今天的都处理过了，下面还有全部候选。") : r.scoring ? "还没选出来，下面是全部候选。" : "还没有配置打分模型（雷达设置 → 模型），现在只抓取不打分。"}</p>`
+        <div class="section digest-sec">
+          <div class="r-sec-head">
+            <h3>今日选题 <span class="pill ok">精选</span> <small class="muted">${r.digest ? `${md(r.digest.date)} 早上选出` : `每天 ${esc(r.settings.digestAt)} 选出，今天的还没到`}${digest.length ? ` · ${digest.length} 条` : ""}</small></h3>
+            <div class="row">
+              ${digest.length ? `<button class="ghost sm" data-ract="pick-digest" title="按各自建议形式将当前显示的 ${digest.length} 条加入已选待做">一键都要（${digest.length}）</button>` : ""}
+              ${digest.length ? `<button class="ghost sm" data-ract="toggle-digest">${s.digestOpen ? "收起" : "展开"}</button>` : ""}
+            </div>
+          </div>${
+          !digest.length
+            ? `<p class="muted">${r.digest ? (digestAll.some((t) => t.status === "open") ? "没有符合筛选的。" : "今天的都处理过了，下面还有全部候选。") : r.scoring ? "还没选出来，下面是全部候选。" : "还没有配置打分模型（雷达设置 → 模型），现在只抓取不打分。"}</p>`
+            : s.digestOpen
+              ? `<div class="scroll-box" data-scroll="r-digest"><ul class="${listCls}">${digest.map(item).join("")}</ul></div>`
+              : `<p class="muted"><small>已收起 ${digest.length} 条，点「展开」查看。</small></p>`
         }</div>
-        <div class="section"><h3>全部候选 <small class="muted">近 3 天，${rest.length} 条</small></h3>${
-          rest.length ? `<ul class="topics">${rest.slice(0, s.shown).map(item).join("")}</ul>` : `<p class="muted">暂时没有。</p>`
-        }${rest.length > s.shown ? `<button class="more" data-ract="more">再显示 20 条（共 ${rest.length}）</button>` : ""}</div>
+        <div class="section">
+          <div class="r-sec-head">
+            <h3>全部候选 <small class="muted">${s.hours ? `近 ${s.hours} 小时` : "近 3 天"}，${rest.length} 条</small></h3>
+            ${rest.length ? `<div class="row"><button class="ghost sm" data-ract="pick-rest" title="按各自建议形式将当前筛选出的 ${rest.length} 条加入已选待做">一键都要（${rest.length}）</button><button class="ghost danger sm" data-ract="dismiss-rest" title="将当前筛选出的 ${rest.length} 条全部候选标为不要">一键不要（${rest.length}）</button><button class="ghost sm" data-ract="toggle-rest">${s.restOpen ? "收起" : "展开"}</button></div>` : ""}
+          </div>${
+          !rest.length
+            ? `<p class="muted">暂时没有。</p>`
+            : s.restOpen
+              ? `<div class="scroll-box tall" data-scroll="r-rest"><ul class="${listCls}">${rest.slice(0, s.shown).map(item).join("")}</ul></div>${rest.length > s.shown ? `<button class="more" data-ract="more">再显示 20 条（共 ${rest.length}）</button>` : ""}`
+              : `<p class="muted"><small>已收起 ${rest.length} 条，点「展开」查看。</small></p>`
+        }</div>
       </div>
       <aside>
-        <div class="section"><h3>已选待做 <small class="muted">写作流程开工时取走</small></h3>${
-          picked.length ? `<ul class="topics compact">${picked.map(item).join("")}</ul>` : `<p class="muted"><small>在选题上点「做图文」「做新闻」等，就会排到这里；一个选题可以再点「也做…」做成几种。</small></p>`
+        <div class="section">
+          <div class="r-sec-head">
+            <h3>已选待做 <small class="muted" title="写作流程开工时取走">${picked.length ? `${picked.length} 条 · 待取走` : "写作流程开工时取走"}</small></h3>
+            ${picked.length ? `<div class="row"><button class="ghost sm" data-ract="unpick-all" title="撤销全部待做，放回候选">一键撤销</button><button class="ghost sm" data-ract="toggle-picked">${s.pickedOpen ? "收起" : "展开"}</button></div>` : ""}
+          </div>${
+          !picked.length
+            ? `<p class="muted"><small>在选题上点「做图文」「做新闻」等，就会排到这里；一个选题可以再点「也做…」做成几种。</small></p>`
+            : s.pickedOpen
+              ? `<div class="scroll-box short" data-scroll="r-picked"><ul class="topics compact">${picked.map(item).join("")}</ul></div>`
+              : `<p class="muted"><small>已收起 ${picked.length} 条待做，点「展开」查看。</small></p>`
         }</div>
-        <div class="section"><h3>信息源 <small class="muted">${r.sources.length - failing.length}/${r.sources.length} 正常</small></h3>
-          <p><small>上一轮收进 ${r.sources.reduce((n, x) => n + (x.items ?? 0), 0)} 条报道。</small></p>
-          ${failing.length ? `<p class="err"><small>读取失败：${failing.map((x) => `<span title="${esc(x.error ?? "")}">${esc(x.name)}</span>`).join("、")}</small></p>` : ""}
-          ${r.lastError ? `<p class="err"><small>上次出错：${esc(r.lastError)}</small></p>` : ""}
-          <button class="ghost" data-rtab="settings">管理信息源</button>
+        <div class="section">
+          <div class="r-sec-head">
+            <h3>已完成 <small class="muted">${done.length} 条</small></h3>
+            ${done.length ? `<button class="ghost sm" data-ract="toggle-done">${s.doneOpen ? "收起" : "展开"}</button>` : ""}
+          </div>${
+            !done.length
+              ? `<p class="muted"><small>做完的选题会收在这里，方便回看或再做成别的形式。</small></p>`
+              : s.doneOpen
+                ? `<div class="scroll-box short" data-scroll="r-done"><ul class="topics compact">${done.map(item).join("")}</ul></div>`
+                : `<p class="muted"><small>已收起，点「展开」查看或放回候选。</small></p>`
+          }
+        </div>
+        <div class="section">
+          <div class="r-sec-head">
+            <h3>已忽略 <small class="muted">${dismissed.length} 条</small></h3>
+            ${dismissed.length ? `<div class="row"><button class="ghost danger sm" data-ract="clear-dismissed" title="彻底清空已忽略的选题">清空</button><button class="ghost sm" data-ract="toggle-dismissed">${s.dismissedOpen ? "收起" : "展开"}</button></div>` : ""}
+          </div>${
+            !dismissed.length
+              ? `<p class="muted"><small>点「不要」的选题会暂留在这里，误点可随时撤销。</small></p>`
+              : s.dismissedOpen
+                ? `<div class="scroll-box short" data-scroll="r-dismissed"><ul class="topics compact">${dismissed.map(item).join("")}</ul></div>`
+                : `<p class="muted"><small>已收起，点「展开」可撤销恢复。</small></p>`
+          }
+        </div>
+        <div class="section">
+          <div class="r-sec-head">
+            <h3>信息源 <small class="muted">${r.sources.length - failing.length}/${r.sources.length} 正常</small></h3>
+            <button class="ghost sm" data-rtab="settings">管理</button>
+          </div>
+          <div class="mini-bar"><span style="width:${r.sources.length ? Math.round(((r.sources.length - failing.length) / r.sources.length) * 100) : 0}%"></span></div>
+          <p class="src-note"><small>上一轮收进 <b>${r.sources.reduce((n, x) => n + (x.items ?? 0), 0)}</b> 条报道。</small></p>
+          ${failing.length ? `<p class="err src-note"><small>读取失败：${failing.map((x) => `<span title="${esc(x.error ?? "")}">${esc(x.name)}</span>`).join("、")}</small></p>` : ""}
+          ${r.lastError ? `<p class="err src-note"><small>上次出错：${esc(r.lastError)}</small></p>` : ""}
         </div>
       </aside>
     </div>`;
@@ -128,20 +282,29 @@ function item(t: TopicView) {
       ? PICKS.map((p) => `<button data-rmark="${t.id}" data-status="picked" data-pick="${p}" class="${p === t.form ? "suggest" : ""}">做${p}</button>`).join("") +
         `<button class="ghost" data-rmark="${t.id}" data-status="dismissed">不要</button>`
       : t.status === "dismissed"
-        ? `<span class="tag">不要了</span><button class="ghost" data-rmark="${t.id}" data-status="open">撤销</button>`
+        ? `<button class="ghost" data-rmark="${t.id}" data-status="open">撤销</button>`
         : picks.map((p) => `<span class="tag on">待做：${esc(p)}</span><button class="ghost" data-rmark="${t.id}" data-status="open" data-pick="${p}" title="不做成${esc(p)}了">撤销</button>`).join("") +
           made.map((p) => `<span class="tag">已做：${esc(p)}</span>`).join("") +
-          more.map((p) => `<button class="ghost" data-rmark="${t.id}" data-status="picked" data-pick="${p}">也做${p}</button>`).join("");
-  const parts = [`新闻价值 ${t.news}`, `可核实 ${t.verify}`, ...(t.fit == null ? [] : [`本账号预期 ${t.fit}`])].join(" · ");
-  return `<li class="topic">
-    <div class="score" title="${esc(parts)}（满分 10）">${t.score}</div>
+          more.map((p) => `<button class="ghost" data-rmark="${t.id}" data-status="picked" data-pick="${p}">也做${p}</button>`).join("") +
+          (t.status === "done" ? `<button class="ghost" data-rmark="${t.id}" data-status="open" title="放回候选重新处理">放回候选</button>` : "");
+  const parts = [`价值 ${t.news}`, `核实 ${t.verify}`, ...(t.fit == null ? [] : [`预期 ${t.fit}`])].join(" · ");
+  const exp = s.expanded.has(t.id);
+  const statusWhen =
+    t.status === "done" && t.statusAt
+      ? `<span>完成于 ${esc(when(t.statusAt))}</span>`
+      : t.status === "dismissed" && t.statusAt
+        ? `<span>忽略于 ${esc(when(t.statusAt))}</span>`
+        : "";
+  const tier = t.score >= 80 ? " hi" : t.score >= 65 ? " mid" : " lo";
+  return `<li class="topic${exp ? " expanded" : ""}">
+    <div class="score${tier}" title="${esc(parts)}（满分 10）"><b>${t.score}</b></div>
     <div class="body">
       <div class="t">${esc(t.title)}</div>
       <p class="sum">${esc(t.summary)}</p>
-      <div class="meta"><span>${esc(when(t.firstAt))}</span><span>${outlets.length} 家来源${regions.length ? `（${esc(regions.slice(0, 4).join("、"))}）` : ""}</span><span>建议做${esc(t.form)}</span>${
-        t.reports.some((x) => x.primary) ? `<span class="tag">有官方来源</span>` : ""
-      }${t.doneBefore ? `<span class="tag warn">可能做过</span>` : ""}</div>
-      ${t.why ? `<div class="why">${esc(t.why)}</div>` : ""}
+      <div class="meta"><span>${esc(when(t.firstAt))}</span>${statusWhen}<span>${outlets.length} 家来源${regions.length ? `（${esc(regions.slice(0, 4).join("、"))}）` : ""}</span><span class="pill">建议${esc(t.form)}</span>${
+        t.reports.some((x) => x.primary) ? `<span class="pill ok">官方来源</span>` : ""
+      }${t.doneBefore ? `<span class="pill warn">可能做过</span>` : ""}<button class="link r-exp" data-rexp="${t.id}">${exp ? "收起" : "详情"}</button></div>
+      ${t.why ? `<div class="why"><span class="score-dims">${esc(parts)}</span> · ${esc(t.why)}</div>` : `<div class="why"><span class="score-dims">${esc(parts)}</span></div>`}
       <details><summary>原始报道（${t.reports.length}）</summary><ul class="reports">${t.reports
         .map((x) => `<li><a href="#" data-rlink="${esc(x.url)}">${esc(x.source)}${x.primary ? "（官方）" : ""}：${esc(x.title)}</a></li>`)
         .join("")}</ul></details>
@@ -229,10 +392,8 @@ function settingsBody() {
           .join("")}</div>`,
       )
       .join("")}
-    <h4>X 账号</h4>
-    <p class="muted"><small>「经浏览器」的源借你的 Chrome（要开着、Agent Browser 扩展连着${s.info!.browser ? "" : "；<span class=\"err\">这台电脑上没找到 agent-browser-cli</span>"}）在后台标签页读，读完就关。X 读这些账号的最新帖子，空格或换行分隔，留空用默认的 ${b.xAccounts.length} 个。</small></p>
-    <textarea id="r-x" rows="3" spellcheck="false" placeholder="${esc(b.xAccounts.join(" "))}">${esc(d.xAccounts.join(" "))}</textarea>
     <h4>自己加的</h4>
+    <p class="muted"><small>「经浏览器读」借你的 Chrome（要开着、Agent Browser 扩展连着${s.info!.browser ? "" : "；<span class=\"err\">这台电脑上没找到 agent-browser-cli</span>"}）在后台标签页读，读完就关。</small></p>
     ${d.extra
       .map(
         (x, i) => `<div class="r-extra" data-i="${i}">
@@ -273,7 +434,6 @@ function collect() {
     d.prompts[k] = v.trim() === (b.prompts[k] ?? "").trim() ? "" : v;
   }
   d.off = [...document.querySelectorAll<HTMLInputElement>(".rs-on")].filter((x) => !x.checked).map((x) => x.dataset.id!);
-  d.xAccounts = q<HTMLTextAreaElement>("#r-x").value.split(/[\s,，]+/).map((a) => a.trim().replace(/^@/, "")).filter(Boolean);
   document.querySelectorAll<HTMLElement>(".r-extra").forEach((el) => {
     const x = d.extra[Number(el.dataset.i)]!;
     x.name = q<HTMLInputElement>(".rx-name", el).value.trim();
@@ -287,7 +447,11 @@ function collect() {
 // ---- 周报 ----
 
 export function reportsPage() {
+  const reps = s.reports ?? [];
+  const allOpen = reps.length > 0 && reps.every((r) => s.openReports?.has(r.week));
   const head = `<div class="view-head"><h2>周报</h2><span class="muted"><small>每周一早上生成上一周的</small></span>
+    ${reps.length > 0 ? `<button class="ghost" data-ract="toggle-rep-empty" title="切换是否显示本周无新增也无粉丝数据的平台">${s.repShowEmpty ? "隐藏空平台" : "显示全部平台"}</button>` : ""}
+    ${reps.length > 1 ? `<button class="ghost" data-ract="toggle-all-reports">${allOpen ? "全部收起" : "全部展开"}</button>` : ""}
     <button data-ract="report" ${s.making ? "disabled" : ""}>${s.making ? "正在生成，约半分钟…" : "生成近 7 天复盘"}</button></div>`;
   if (!s.reports) return `${head}<div class="view-body"><p class="muted">正在加载…</p></div>`;
   if (!s.reports.length) return `${head}<div class="view-body"><div class="empty"><strong>还没有周报</strong><span>周一早上会自动生成上一周的，也可以先生成一份近 7 天的</span></div></div>`;
@@ -297,25 +461,69 @@ export function reportsPage() {
 function reportCard(r: Report) {
   const st = r.stats;
   const v = r.review;
-  const change = (now: number, before: number | null) => (!before ? "" : ` <span class="${now >= before ? "up" : "down"}">${now >= before ? "+" : ""}${Math.round(((now - before) / before) * 100)}%</span>`);
+  const open = !!s.openReports?.has(r.week);
+  const deltaPill = (now: number, before: number | null) => {
+    if (!before) return "";
+    const pct = Math.round(((now - before) / before) * 100);
+    return ` <span class="pill ${now >= before ? "ok" : "warn"}">${now >= before ? "+" : ""}${pct}%</span>`;
+  };
   const partial = st.dataSince && st.dataSince > st.from;
-  const list = (title: string, items?: string[]) => (items?.length ? `<div><h4>${title}</h4><ul class="rv">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "");
+  const rvCard = (cls: string, title: string, items?: string[]) =>
+    items?.length ? `<div class="rv-card ${cls}"><h4>${title}</h4><ul class="rv">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
   const gained = st.platforms.reduce((n, p) => n + (p.followersGained ?? 0), 0);
-  return `<div class="section report">
-    <h3>${r.week === "recent" ? "近 7 天" : "周报"} <small class="muted">${md(st.from)}–${md(st.until)}${partial ? `，数据从 ${md(st.dataSince!)} 起` : ""} · 生成于 ${esc(when(r.createdAt))}</small></h3>
-    <div class="stat-cards">
-      <div class="stat-card"><div class="stat-name">新增播放</div><div class="stat-num">${count(st.totalViews)}</div><div class="stat-delta">${st.totalViewsWeekBefore == null ? "上周无数据" : `上周 ${count(st.totalViewsWeekBefore)}`}${change(st.totalViews, st.totalViewsWeekBefore)}</div></div>
-      <div class="stat-card"><div class="stat-name">涨粉</div><div class="stat-num">${signed(gained)}</div><div class="stat-delta">${st.platforms.length} 个平台</div></div>
-      <div class="stat-card"><div class="stat-name">发布</div><div class="stat-num">${st.published.videos + st.published.articles}</div><div class="stat-delta">视频 ${st.published.videos} · 图文 ${st.published.articles}</div></div>
+  const totalLikes = st.platforms.reduce((n, p) => n + p.likes, 0);
+  const totalComments = st.platforms.reduce((n, p) => n + p.comments, 0);
+  const activePlats = st.platforms.filter((p) => p.views > 0 || (p.followers ?? 0) > 0 || (p.followersGained ?? 0) !== 0 || p.likes > 0);
+  const plats = [...(s.repShowEmpty || activePlats.length === 0 ? st.platforms : activePlats)].sort(
+    (a, b) => b.views - a.views || (b.followers ?? -1) - (a.followers ?? -1),
+  );
+  const maxViews = Math.max(1, ...plats.map((p) => p.views));
+  const maxGain = Math.max(1, ...st.topWorks.map((w) => w.gained));
+  const badge = r.week === "recent" ? `<span class="tag on">近 7 天实时复盘</span>` : `<span class="tag">周报</span>`;
+  const body = open
+    ? `<div class="stat-cards kpis kpis-4">
+      <div class="stat-card"><div class="stat-name">新增播放</div><div class="stat-num">${count(st.totalViews)}</div><div class="stat-delta">${st.totalViewsWeekBefore == null ? "上周无数据" : `上周 ${count(st.totalViewsWeekBefore)}`}${deltaPill(st.totalViews, st.totalViewsWeekBefore)}</div></div>
+      <div class="stat-card"><div class="stat-name">净涨粉</div><div class="stat-num">${signed(gained)}</div><div class="stat-delta">${activePlats.length} 个活跃平台</div></div>
+      <div class="stat-card"><div class="stat-name">作品发布</div><div class="stat-num">${st.published.videos + st.published.articles}</div><div class="stat-delta">视频 ${st.published.videos} · 图文 ${st.published.articles}</div></div>
+      <div class="stat-card"><div class="stat-name">互动与选题</div><div class="stat-num">${count(totalLikes + totalComments)}<small> 互动</small></div><div class="stat-delta">赞 ${count(totalLikes)} · 评 ${count(totalComments)} · 选题完成 ${st.topics.done}</div></div>
     </div>
-    ${v ? `<p>${esc(v.summary)}</p><div class="rv-cols">${list("做得好的", v.highlights)}${list("要注意的", v.concerns)}${list("下周建议", v.next)}</div>` : `<p class="muted">没有生成文字复盘（雷达设置里没选周报用的模型，或模型出错）。</p>`}
+    ${
+      v
+        ? `<div class="rv-summary">${esc(v.summary)}</div><div class="rv-cols">${rvCard("ok", "做得好的", v.highlights)}${rvCard("warn", "要注意的", v.concerns)}${rvCard("info", "下周建议", v.next)}</div>`
+        : `<p class="muted"><small>没有生成文字复盘（雷达设置里没选周报用的模型，或模型出错）。</small></p>`
+    }
     <div class="r-split even">
-      <div><h4>各平台</h4><table class="stats-table"><thead><tr><th>平台</th><th class="num">新增播放</th><th class="num">上周</th><th class="num">涨粉</th><th class="num">粉丝</th></tr></thead><tbody>${st.platforms
-        .map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${count(p.views)}</td><td class="num">${p.viewsWeekBefore == null ? "—" : count(p.viewsWeekBefore)}</td><td class="num">${p.followersGained == null ? "—" : signed(p.followersGained)}</td><td class="num">${p.followers == null ? "—" : count(p.followers)}</td></tr>`)
-        .join("")}</tbody></table></div>
-      <div>${st.topWorks.length ? `<h4>播放增长最多</h4><ol class="rv">${st.topWorks.map((w) => `<li>${esc(w.title)} <span class="muted">+${count(w.gained)}</span></li>`).join("")}</ol>` : ""}
-        <p class="muted"><small>选题雷达：选中 ${st.topics.picked} · 做完 ${st.topics.done} · 排除 ${st.topics.dismissed}</small></p></div>
+      <div>
+        <div class="r-sec-head"><h4>各平台明细 <small class="muted">${plats.length}${!s.repShowEmpty && plats.length < st.platforms.length ? ` / ${st.platforms.length}` : ""} 个</small></h4></div>
+        <div class="stats-scroll scroll-box short" data-scroll="rep-plat-${esc(r.week)}"><table class="stats-table"><thead><tr><th>平台</th><th class="num">新增播放</th><th class="num">上周</th><th class="num">涨粉</th><th class="num">粉丝</th></tr></thead><tbody>${plats
+          .map((p) => {
+            const pct = p.views > 0 ? Math.max(4, Math.round((p.views / maxViews) * 100)) : 0;
+            const tip = p.likes || p.comments ? `点赞 ${p.likes} · 评论 ${p.comments}` : "";
+            return `<tr title="${esc(tip)}"><td>${esc(p.name)}</td><td class="num"><div>${count(p.views)}${deltaPill(p.views, p.viewsWeekBefore)}</div>${pct ? `<div class="mini-bar"><span style="width:${pct}%"></span></div>` : ""}</td><td class="num muted">${p.viewsWeekBefore == null ? "—" : count(p.viewsWeekBefore)}</td><td class="num ${p.followersGained && p.followersGained > 0 ? "up" : p.followersGained && p.followersGained < 0 ? "down" : ""}">${p.followersGained == null ? "—" : signed(p.followersGained)}</td><td class="num">${p.followers == null ? "—" : count(p.followers)}</td></tr>`;
+          })
+          .join("")}</tbody></table></div>
+      </div>
+      <div>
+        <div class="r-sec-head"><h4>播放增长最多 <small class="muted">${st.topWorks.length} 条</small></h4><small class="muted">选题：选中 ${st.topics.picked} · 做完 ${st.topics.done} · 排除 ${st.topics.dismissed}</small></div>
+        ${
+          st.topWorks.length
+            ? `<div class="scroll-box short" data-scroll="rep-top-${esc(r.week)}"><ol class="top-works">${st.topWorks
+                .map((w, i) => {
+                  const pct = Math.max(6, Math.round((w.gained / maxGain) * 100));
+                  return `<li><span class="rank ${i < 3 ? `top${i + 1}` : ""}">${i + 1}</span><div class="tw-body"><div class="tw-row"><span class="tw-kind ${w.video ? "video" : "article"}">${w.video ? "视频" : "图文"}</span><span class="tw-t">${esc(w.title)}</span><span class="tw-num">+${count(w.gained)}</span></div><div class="tw-sub"><div class="mini-bar"><span style="width:${pct}%"></span></div><small class="muted">累计 ${count(w.views)}</small></div></div></li>`;
+                })
+                .join("")}</ol></div>`
+            : `<p class="muted"><small>本周暂无作品播放增长记录。</small></p>`
+        }
+      </div>
+    </div>`
+    : `<div class="rep-brief"><span class="pill">新增播放 ${count(st.totalViews)}</span><span class="pill ${gained > 0 ? "ok" : ""}">涨粉 ${signed(gained)}</span><span class="pill">发布 ${st.published.videos + st.published.articles} 篇</span>${v?.summary ? `<span class="muted rep-one">${esc(v.summary)}</span>` : ""}</div>`;
+  return `<div class="section report">
+    <div class="r-sec-head">
+      <div class="row">${badge}<h3>${md(st.from)}–${md(st.until)} <small class="muted">${partial ? `数据从 ${md(st.dataSince!)} 起 · ` : ""}生成于 ${esc(when(r.createdAt))}</small></h3></div>
+      <button class="ghost sm" data-rtogrep="${esc(r.week)}">${open ? "收起" : "展开"}</button>
     </div>
+    ${body}
   </div>`;
 }
 
@@ -337,6 +545,10 @@ export async function radarClick(target: HTMLElement): Promise<boolean> {
     } else if (d.rform !== undefined) {
       s.form = d.rform;
       s.shown = 20;
+    } else if (d.rexp) {
+      const id = Number(d.rexp);
+      if (s.expanded.has(id)) s.expanded.delete(id);
+      else s.expanded.add(id);
     } else if (d.rmark) {
       (target as HTMLButtonElement).disabled = true;
       await Radar.mark(Number(d.rmark), d.status!, d.pick ?? "");
@@ -359,6 +571,97 @@ export async function radarClick(target: HTMLElement): Promise<boolean> {
     } else if (d.rreset) {
       collect();
       s.draft!.prompts[d.rreset] = "";
+    } else if (d.ract === "compact") {
+      s.compact = !s.compact;
+      localStorage.setItem("radar.compact", s.compact ? "1" : "0");
+    } else if (d.ract === "toggle-digest") {
+      s.digestOpen = !s.digestOpen;
+    } else if (d.ract === "toggle-rest") {
+      s.restOpen = !s.restOpen;
+    } else if (d.ract === "toggle-picked") {
+      s.pickedOpen = !s.pickedOpen;
+    } else if (d.ract === "toggle-done") {
+      s.doneOpen = !s.doneOpen;
+    } else if (d.ract === "toggle-dismissed") {
+      s.dismissedOpen = !s.dismissedOpen;
+    } else if (d.rtogrep) {
+      s.openReports ??= new Set();
+      if (s.openReports.has(d.rtogrep)) s.openReports.delete(d.rtogrep);
+      else s.openReports.add(d.rtogrep);
+    } else if (d.ract === "toggle-all-reports") {
+      const reps = s.reports ?? [];
+      const allOpen = reps.length > 0 && reps.every((r) => s.openReports?.has(r.week));
+      s.openReports = allOpen ? new Set() : new Set(reps.map((r) => r.week));
+    } else if (d.ract === "toggle-rep-empty") {
+      s.repShowEmpty = !s.repShowEmpty;
+    } else if (d.ract === "clear-dismissed") {
+      const n0 = s.info?.dismissed?.length ?? 0;
+      if (!n0) return true;
+      const ok = await host.ask(`彻底清空「已忽略」里的 ${n0} 条选题？清空后无法再撤销恢复（已抓取过的报道不会重复打分）。`, {
+        title: "清空已忽略",
+        ok: `清空（${n0}）`,
+        danger: true,
+      });
+      if (!ok) return true;
+      (target as HTMLButtonElement).disabled = true;
+      const n = await Radar.clearDismissed();
+      s.info = await Radar.info();
+      s.dismissedOpen = false;
+      host.toast(`已清空 ${n} 条已忽略选题`);
+    } else if (d.ract === "reset-filter") {
+      s.form = "";
+      s.query = "";
+      s.hideDone = true;
+      s.minScore = 0;
+      s.hours = 0;
+      s.region = "";
+      s.primaryOnly = false;
+      s.multiOnly = false;
+      s.shown = 20;
+    } else if (d.ract === "unpick-all") {
+      const list = s.info?.picked ?? [];
+      if (!list.length) return true;
+      const ok = await host.ask(`撤销「已选待做」里的全部 ${list.length} 条待做安排？未制作的部分会回到候选列表。`, {
+        title: "一键撤销",
+        ok: `全部撤销（${list.length}）`,
+      });
+      if (!ok) return true;
+      (target as HTMLButtonElement).disabled = true;
+      const n = await Radar.unpickMany(list.map((t) => t.id));
+      s.info = await Radar.info();
+      host.toast(`已撤销 ${n} 条待做`);
+    } else if (d.ract === "pick-digest" || d.ract === "pick-rest") {
+      if (!s.info) return true;
+      const list = d.ract === "pick-digest" ? filteredDigest(s.info) : filteredRest(s.info);
+      if (!list.length) return true;
+      const counts = PICKS.map((p) => [p, list.filter((t) => t.form === p).length] as const)
+        .filter(([, n]) => n > 0)
+        .map(([p, n]) => `${p} ${n} 条`)
+        .join("、");
+      const label = d.ract === "pick-digest" ? "今日选题" : "全部候选";
+      const ok = await host.ask(`按各自建议形式（${counts}），把「${label}」当前显示的 ${list.length} 条全部加入「已选待做」？`, {
+        title: "一键都要",
+        ok: `全部加入（${list.length}）`,
+      });
+      if (!ok) return true;
+      (target as HTMLButtonElement).disabled = true;
+      const n = await Radar.pickMany(list.map((t) => t.id), "");
+      s.info = await Radar.info();
+      host.toast(`已将 ${n} 条加入待做`);
+    } else if (d.ract === "dismiss-rest") {
+      if (!s.info) return true;
+      const ids = filteredRest(s.info).map((t) => t.id);
+      if (!ids.length) return true;
+      const ok = await host.ask(`把「全部候选」当前筛选出的 ${ids.length} 条选题全部标为「不要」？`, {
+        title: "一键不要",
+        ok: `全部不要（${ids.length}）`,
+        danger: true,
+      });
+      if (!ok) return true;
+      (target as HTMLButtonElement).disabled = true;
+      const n = await Radar.dismissMany(ids);
+      s.info = await Radar.info();
+      host.toast(`已将 ${n} 条候选标为不要`);
     } else if (d.ract === "more") {
       s.shown += 20;
     } else if (d.ract === "run") {
@@ -408,6 +711,43 @@ export function radarInput(e: Event): boolean {
   }
   if (t.id === "r-hide") {
     s.hideDone = t.checked;
+    s.shown = 20;
+    host.render();
+    return true;
+  }
+  if (t.id === "r-primary") {
+    s.primaryOnly = t.checked;
+    s.shown = 20;
+    host.render();
+    return true;
+  }
+  if (t.id === "r-multi") {
+    s.multiOnly = t.checked;
+    s.shown = 20;
+    host.render();
+    return true;
+  }
+  if (t.id === "r-minscore") {
+    s.minScore = Number(t.value) || 0;
+    s.shown = 20;
+    host.render();
+    return true;
+  }
+  if (t.id === "r-hours") {
+    s.hours = Number(t.value) || 0;
+    s.shown = 20;
+    host.render();
+    return true;
+  }
+  if (t.id === "r-region") {
+    s.region = t.value;
+    s.shown = 20;
+    host.render();
+    return true;
+  }
+  if (t.id === "r-sort") {
+    s.sort = t.value as typeof s.sort;
+    s.shown = 20;
     host.render();
     return true;
   }

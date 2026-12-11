@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -48,8 +47,7 @@ func FetchPage(ctx context.Context, url string) (string, error) {
 type Browser struct {
 	// Node runs CLI, the agent-browser-cli.js its npm shim starts.
 	Node, CLI string
-	// turn lets one page be read at a time: X, searched in four background
-	// tabs at once, showed none of them any posts.
+	// turn lets one page be read at a time in Chrome.
 	turn chan struct{}
 }
 
@@ -203,70 +201,10 @@ func FetchInPage(path string) string {
 	return `const r = await fetch(` + string(p) + `, { signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error("HTTP " + r.status); return await r.text();`
 }
 
-// XScript gathers the posts on X's search results, scrolling a few times,
-// as JSON. Text a translation extension added is left out.
-const XScript = `
-const seen = new Map();
-const grab = () => {
-  for (const a of document.querySelectorAll('article[data-testid="tweet"]')) {
-    const t = a.querySelector("time");
-    const link = t && t.closest("a") ? t.closest("a").getAttribute("href") : "";
-    if (!link || seen.has(link)) continue;
-    const box = a.querySelector('[data-testid="tweetText"]');
-    let text = "";
-    if (box) {
-      const c = box.cloneNode(true);
-      c.querySelectorAll('[class*="immersive-translate"]').forEach((e) => e.remove());
-      text = c.innerText.trim();
-    }
-    const name = a.querySelector('[data-testid="User-Name"]');
-    const user = name ? name.innerText.split("\n").find((s) => s.startsWith("@")) || "" : "";
-    seen.set(link, { user, time: t.getAttribute("datetime"), link, text });
-  }
-};
-// X answers a search made too often with "出错了。请尝试重新加载。" and a
-// 重试 button. Trying again only adds to the count: say so and stop.
-const failing = () => /出错了。请尝试重新加载|Something went wrong/.test(document.body.innerText) && !document.querySelector('article[data-testid="tweet"]');
-await new Promise((r) => setTimeout(r, 3000));
-if (failing()) throw new Error("X 搜索出错：多半是搜得太频繁被 X 限流，过一阵会恢复");
-for (let i = 0; i < 6; i++) {
-  grab();
-  window.scrollBy(0, window.innerHeight * 2);
-  await new Promise((r) => setTimeout(r, 1800));
-}
-grab();
-if (!seen.size && /login|i\/flow/.test(location.href)) throw new Error("X 没有登录");
-if (!seen.size && failing()) throw new Error("X 搜索出错：多半是搜得太频繁被 X 限流，过一阵会恢复");
-return JSON.stringify([...seen.values()]);`
-
-// ErrXLimited is X refusing searches for having been asked too often.
-var ErrXLimited = errors.New("X 搜索被限流")
-
-// xRest is how long X is left alone once it refuses a search: its limit
-// lifts after a while, and every search before that only extends it.
-const xRest = time.Hour
-
 // Fetcher reads a source: through the browser when it needs one.
 func Fetcher(b *Browser) func(ctx context.Context, s Source) (string, error) {
-	var mu sync.Mutex
-	var xUntil time.Time
 	return func(ctx context.Context, s Source) (string, error) {
-		if s.Kind == "x" {
-			mu.Lock()
-			until := xUntil
-			mu.Unlock()
-			if time.Now().Before(until) {
-				return "", fmt.Errorf("%w（搜得太频繁），%s 之前不再搜", ErrXLimited, until.Format("15:04"))
-			}
-		}
-		body, err := fetchSource(ctx, b, s)
-		if err != nil && s.Kind == "x" && strings.Contains(err.Error(), "限流") {
-			mu.Lock()
-			xUntil = time.Now().Add(xRest)
-			mu.Unlock()
-			return "", fmt.Errorf("%w（搜得太频繁），%s 之前不再搜", ErrXLimited, xUntil.Format("15:04"))
-		}
-		return body, err
+		return fetchSource(ctx, b, s)
 	}
 }
 
@@ -276,9 +214,6 @@ func fetchSource(ctx context.Context, b *Browser, s Source) (string, error) {
 	}
 	if b == nil {
 		return "", errors.New("没找到 agent-browser-cli，读不了需要浏览器的源")
-	}
-	if s.Kind == "x" {
-		return b.Read(ctx, s.URL, XScript)
 	}
 	// A feed of the user's own read through the browser (one behind
 	// Cloudflare, as Linux.do's) is fetched from its site's home page.

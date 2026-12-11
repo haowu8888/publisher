@@ -5,7 +5,7 @@
 import { onFileDrop } from "mygo-runtime";
 import { Accounts, Data, Library, Publisher, Scheduler, Settings, Updates, events } from "./mygo";
 import type { AccountInfo, FolderInfo, Material, PendingMaterial, ScheduleInfo, SettingsInfo, StatsInfo, SyncInfo, Task, UpdateState, Work } from "./mygo";
-import { initRadar, loadRadar, loadReports, radarClick, radarInput, reportsPage, takeRadar, topicsPage } from "./radar";
+import { initRadar, loadRadar, loadReports, radarClick, radarInput, reportsPage, takeRadar, topicsPage, updateRadarStatus } from "./radar";
 import { count, days, drawBars, signed, spark } from "./chart";
 import { initLicense, licenseAction, licenseRow } from "./license";
 
@@ -35,8 +35,17 @@ const state = {
   settings: null as SettingsInfo | null,
   update: null as UpdateState | null,
   stats: null as StatsInfo | null,
-  // How the 数据 page orders its works: by publish time or by views.
+  // How the 数据 page orders and filters its works.
   statsSort: "time" as "time" | "views",
+  statsQuery: "",
+  statsDays: 0,
+  statsHideEmpty: true,
+  dataCardsOpen: true,
+  dataDailyOpen: true,
+  dataWorksOpen: true,
+  dataHideIdle: false,
+  // How the 任务 page filters by status.
+  taskStatus: "" as "" | "review" | "failed" | "active" | "success",
 };
 
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
@@ -152,6 +161,12 @@ let renderedView: View | "" = "";
 function render() {
   const body = view.querySelector<HTMLElement>(".view-body");
   const top = renderedView === state.view ? (body?.scrollTop ?? 0) : 0;
+  const scrolls = new Map<string, [number, number]>();
+  if (renderedView === state.view) {
+    view.querySelectorAll<HTMLElement>("[data-scroll]").forEach((el) => scrolls.set(el.dataset.scroll!, [el.scrollTop, el.scrollLeft]));
+  }
+  const focusedId = document.activeElement instanceof HTMLInputElement ? document.activeElement.id : "";
+  const selStart = document.activeElement instanceof HTMLInputElement ? document.activeElement.selectionStart : null;
   if (state.view === "library") renderLibrary();
   else if (state.view === "accounts") renderAccounts();
   else if (state.view === "schedule") renderSchedule();
@@ -163,6 +178,20 @@ function render() {
   renderedView = state.view;
   const again = view.querySelector<HTMLElement>(".view-body");
   if (again) again.scrollTop = top;
+  view.querySelectorAll<HTMLElement>("[data-scroll]").forEach((el) => {
+    const pos = scrolls.get(el.dataset.scroll!);
+    if (pos) {
+      el.scrollTop = pos[0];
+      el.scrollLeft = pos[1];
+    }
+  });
+  if (focusedId) {
+    const inp = document.querySelector<HTMLInputElement>(`#${focusedId}`);
+    if (inp && (focusedId === "stats-search" || focusedId === "r-search" || focusedId === "mat-search")) {
+      inp.focus();
+      if (selStart != null) inp.setSelectionRange(selStart, selStart);
+    }
+  }
   if (state.view === "data") drawDaily();
   renderBadge();
 }
@@ -788,17 +817,25 @@ function renderTasks() {
   const count = (k: string) => state.tasks.filter((t) => taskKind(t) === k).length;
   const tab = (k: string, label: string) =>
     `<button class="${state.kind === k ? "active" : ""}" data-act="kind" data-kind="${k}">${label} <small>${count(k)}</small></button>`;
-  const tasks = state.tasks.filter((t) => taskKind(t) === state.kind);
-  const failed = tasks.filter(retryable).length;
+  const kindTasks = state.tasks.filter((t) => taskKind(t) === state.kind);
+  const matchStatus = (t: Task, st: string) =>
+    !st || (st === "active" ? t.status === "pending" || t.status === "running" : t.status === st);
+  const tasks = kindTasks.filter((t) => matchStatus(t, state.taskStatus));
+  const failed = kindTasks.filter(retryable).length;
+  const statusChip = (st: typeof state.taskStatus, label: string) => {
+    const n = kindTasks.filter((t) => matchStatus(t, st)).length;
+    return `<button class="chip ${state.taskStatus === st ? "on" : ""}" data-task-status="${st}">${label} <small>${n}</small></button>`;
+  };
   view.innerHTML = `
     <div class="view-head"><h2>任务</h2>
       <div class="kind-tabs inline">${tab("video", "视频")}${tab("article", "文章")}</div>
       ${failed ? `<button data-act="retry-failed" title="把这一页失败的任务重新排队；已经在该平台发布成功的不会重发">重试失败的（${failed}）</button>` : ""}
       <button data-act="clear-tasks" title="清除已发布、失败和已取消的任务记录；待确认的会保留">清除已结束</button></div>
     <div class="view-body">${
-      tasks.length === 0
+      kindTasks.length === 0
         ? `<div class="empty"><strong>还没有${state.kind === "video" ? "视频" : "文章"}任务</strong><span>在素材库选好平台后点「开始发布」</span></div>`
-        : taskTable(tasks, true)
+        : `<div class="chips task-filters">${statusChip("", "全部")}${statusChip("review", "待确认")}${statusChip("failed", "失败")}${statusChip("active", "进行中")}${statusChip("success", "已发布")}</div>` +
+          (tasks.length === 0 ? `<div class="empty"><strong>该状态下没有任务</strong></div>` : taskTable(tasks, true))
     }</div>`;
 }
 
@@ -1119,75 +1156,137 @@ function workCell(w?: Work) {
     if (v) tip.push(`${label}播放 ${v.views}`);
   }
   tip.push(`读取于 ${timeText(w.checkedAt)}`);
-  return `<td class="num" title="${esc(tip.join("\n"))}">${count(m.views)}${m.likes ? `<small class="muted"> ♥${count(m.likes)}</small>` : ""}</td>`;
+  return `<td class="num" title="${esc(tip.join("\n"))}"><div class="cell-v">${count(m.views)}</div>${m.likes ? `<div class="cell-s muted">♥ ${count(m.likes)}</div>` : ""}</td>`;
 }
 
-function platformCard(p: StatsInfo["platforms"][number]) {
-  const f = p.followers;
+function followerDelta(f: StatsInfo["platforms"][number]["followers"]) {
   const now = f.at(-1);
   // The change since the count about a week before the latest.
   const weekAgo = now && [...f].reverse().find((d) => Date.parse(now.date) - Date.parse(d.date) >= 7 * 864e5);
   const base = weekAgo ?? f[0];
-  const delta = now && base && base !== now ? now.count - base.count : undefined;
+  return { now, weekAgo, base, delta: now && base && base !== now ? now.count - base.count : undefined };
+}
+
+function platformCard(p: StatsInfo["platforms"][number], running: boolean, reading: boolean) {
+  const f = p.followers;
+  const { now, weekAgo, base, delta } = followerDelta(f);
   const run = p.run;
-  const status = !run.at || new Date(run.at).getFullYear() < 2000
-    ? `<span class="muted">还没读取</span>`
-    : run.error
-      ? `<span class="pill bad" title="${esc(run.error)}">读取失败</span> <small class="muted">${esc(whenText(run.at))}</small>`
-      : `<small class="muted">${esc(whenText(run.at))} · ${run.works} 条</small>`;
-  return `<div class="stat-card">
-    <div class="stat-name">${esc(p.name)}</div>
+  const hasRun = !!run.at && new Date(run.at).getFullYear() >= 2000;
+  const dotCls = reading ? "info" : !hasRun ? "idle" : run.error ? "bad" : "ok";
+  const status = reading
+    ? `<span class="pill info">读取中…</span>`
+    : !hasRun
+      ? `<span class="muted">还没读取</span>`
+      : run.error
+        ? `<span class="pill bad" title="${esc(run.error)}">读取失败</span> <small class="muted">${esc(whenText(run.at))}</small>`
+        : `<small class="muted">${esc(whenText(run.at))} · ${run.works} 条</small>`;
+  return `<div class="stat-card${reading ? " reading" : ""}">
+    <div class="stat-head"><span class="dot ${dotCls}"></span><span class="stat-name">${esc(p.name)}</span></div>
     <div class="stat-num">${now ? count(now.count) : "—"}<small> 粉丝</small>${spark(f, p.name)}</div>
-    <div class="stat-delta ${delta && delta > 0 ? "up" : ""}">${delta === undefined ? "&nbsp;" : `${delta >= 0 ? "+" : ""}${delta} <small class="muted">${weekAgo ? "近 7 天" : `自 ${base!.date.slice(5)}`}</small>`}</div>
-    <div class="stat-run">${status}</div>
+    <div class="stat-delta ${delta && delta > 0 ? "up" : delta && delta < 0 ? "down" : ""}">${delta === undefined ? "&nbsp;" : `${delta >= 0 ? "+" : ""}${delta} <small class="muted">${weekAgo ? "近 7 天" : `自 ${base!.date.slice(5)}`}</small>`}</div>
+    <div class="stat-run"><span>${status}</span><button class="link" data-collect-one="${p.id}" ${running ? "disabled" : ""} title="单独重新读取${esc(p.name)}数据">重读</button></div>
   </div>`;
+}
+
+function statsTableMarkup(info: StatsInfo) {
+  const kind = state.kind;
+  const q = state.statsQuery.trim().toLowerCase();
+  const cut = state.statsDays ? Date.now() - state.statsDays * 864e5 : 0;
+  const rows = info.groups
+    .filter((r) => r.kind === kind && (!cut || Date.parse(r.publishedAt) >= cut) && (!q || r.title.toLowerCase().includes(q)))
+    .sort((a, b) => (state.statsSort === "views" ? views(b) - views(a) : b.publishedAt.localeCompare(a.publishedAt)));
+  let cols = info.platforms.filter((p) => state.accounts.find((a) => a.id === p.id)?.kinds.includes(kind));
+  if (state.statsHideEmpty && rows.length > 0) {
+    const shown = cols.filter((p) => rows.some((r) => !!r.works[p.id]));
+    if (shown.length > 0) cols = shown;
+  }
+  if (rows.length === 0) {
+    return info.groups.some((r) => r.kind === kind)
+      ? `<div class="empty"><strong>没有符合筛选的作品</strong></div>`
+      : `<div class="empty"><strong>还没有${kind === "video" ? "视频" : "文章"}数据</strong><span>定时发布跑完后会自动读取，也可以点右上角「立即读取」</span></div>`;
+  }
+  const maxViews = Math.max(1, ...rows.map(views));
+  return `<table class="stats-table"><thead><tr><th>作品</th><th>发布</th><th class="num">总播放</th><th class="num" title="发布一天后各平台的播放合计（只算那时读到过的）">首日</th>${cols
+    .map((p) => `<th class="num">${esc(p.name)}</th>`)
+    .join("")}</tr></thead><tbody>${rows
+    .map((r) => {
+      const total = views(r);
+      const pct = total > 0 ? Math.max(4, Math.round((total / maxViews) * 100)) : 0;
+      const titleCell = r.materialId
+        ? `<button class="link work-title" data-open="${r.materialId}" title="${esc(r.title)}（点击在素材库打开）">${esc(r.title)}</button>`
+        : `<span class="work-title" title="${esc(r.title)}">${esc(r.title)}</span>`;
+      return `<tr><td>${titleCell}</td>
+      <td class="muted nowrap"><small>${esc(whenText(r.publishedAt))}</small></td>
+      <td class="num"><strong>${count(total)}</strong>${pct ? `<div class="mini-bar"><span style="width:${pct}%"></span></div>` : ""}</td>
+      <td class="num">${firstDay(r) === undefined ? `<span class="muted">—</span>` : count(firstDay(r)!)}</td>
+      ${cols.map((p) => workCell(r.works[p.id])).join("")}</tr>`;
+    })
+    .join("")}</tbody></table>`;
 }
 
 function renderData() {
   const info = state.stats;
   const kind = state.kind;
+  const failedCount = info?.platforms.filter((p) => !p.run.at || new Date(p.run.at).getFullYear() < 2000 || !!p.run.error).length ?? 0;
   const head = `<div class="view-head"><h2>数据</h2>
       <span class="muted"><small>${
         info?.running ? `正在读取${info.platform ? `：${esc(info.platform)}` : ""}…` : info && new Date(info.lastRun).getFullYear() > 2000 ? `上次读取 ${esc(whenText(info.lastRun))}` : ""
       }</small></span>
-      <button data-act="collect" ${info?.running ? "disabled" : ""} title="打开自动化浏览器，逐个读取各平台的作品数据和粉丝数，约一两分钟">立即读取</button></div>`;
+      ${info?.running ? `<button class="ghost danger" data-act="cancel-collect">取消读取</button>` : ""}
+      ${failedCount && !info?.running ? `<button class="ghost" data-act="collect-failed" title="只重新读取失败或还没读取过的平台">补读失败/未读（${failedCount}）</button>` : ""}
+      <button data-act="collect" ${info?.running ? "disabled" : ""} title="打开自动化浏览器，并发读取各平台的作品数据和粉丝数">立即读取</button></div>`;
   if (!info) return void (view.innerHTML = head);
-  const cols = info.platforms.filter((p) => state.accounts.find((a) => a.id === p.id)?.kinds.includes(kind));
-  const rows = info.groups
-    .filter((r) => r.kind === kind)
-    .sort((a, b) => (state.statsSort === "views" ? views(b) - views(a) : b.publishedAt.localeCompare(a.publishedAt)));
+  const active = new Set(info.active ?? []);
   const n = (k: string) => info.groups.filter((r) => r.kind === k).length;
   const tab = (k: string, label: string) =>
     `<button class="${kind === k ? "active" : ""}" data-act="kind" data-kind="${k}">${label} <small>${n(k)}</small></button>`;
   const sortBtn = (s: string, label: string) => `<button class="${state.statsSort === s ? "active" : ""}" data-stats-sort="${s}">${label}</button>`;
+  const failedP = info.platforms.filter((p) => !!p.run.error).length;
+  const hasData = (p: StatsInfo["platforms"][number]) => (p.followers.at(-1)?.count ?? 0) > 0 || p.run.works > 0 || !!p.run.error || active.has(p.id);
+  const rank = (p: StatsInfo["platforms"][number]) => (active.has(p.id) ? 3 : (p.followers.at(-1)?.count ?? 0) > 0 || p.run.works > 0 ? 2 : p.run.error ? 1 : 0);
+  const cards = [...(state.dataHideIdle ? info.platforms.filter(hasData) : info.platforms)].sort(
+    (a, b) => rank(b) - rank(a) || (b.followers.at(-1)?.count ?? -1) - (a.followers.at(-1)?.count ?? -1),
+  );
   view.innerHTML = `${head}
     <div class="view-body">
-      <div class="section">
-        <div class="stat-cards">${info.platforms.map(platformCard).join("")}</div>
-        ${info.auto ? "" : `<div class="muted"><small>自动读取已在设置里关闭，只在点「立即读取」时读。</small></div>`}
-      </div>
       ${dailySection(info)}
       <div class="section">
-        <div class="data-bar">
-          <div class="kind-tabs inline">${tab("video", "视频")}${tab("article", "文章")}</div>
-          <div class="segmented">${sortBtn("time", "按发布时间")}${sortBtn("views", "按总播放")}</div>
+        <div class="r-sec-head">
+          <h3>各平台概览 <small class="muted">${cards.length}${cards.length < info.platforms.length ? ` / ${info.platforms.length}` : ""} 个平台${failedP ? ` · ${failedP} 个失败` : ""}</small></h3>
+          <div class="row">
+            <button class="ghost sm" data-act="toggle-data-idle">${state.dataHideIdle ? "显示全部平台" : "只看有数据"}</button>
+            <button class="ghost sm" data-act="toggle-data-cards">${state.dataCardsOpen ? "收起" : "展开"}</button>
+          </div>
         </div>
         ${
-          rows.length === 0
-            ? `<div class="empty"><strong>还没有${kind === "video" ? "视频" : "文章"}数据</strong><span>定时发布跑完后会自动读取，也可以点右上角「立即读取」</span></div>`
-            : `<table class="stats-table"><thead><tr><th>作品</th><th>发布</th><th class="num">总播放</th><th class="num" title="发布一天后各平台的播放合计（只算那时读到过的）">首日</th>${cols
-                .map((p) => `<th class="num">${esc(p.name)}</th>`)
-                .join("")}</tr></thead><tbody>${rows
-                .map(
-                  (r) => `<tr><td>${r.materialId ? `<button class="link" data-open="${r.materialId}" title="在素材库打开">${esc(r.title)}</button>` : esc(r.title)}</td>
-                  <td class="muted nowrap"><small>${esc(whenText(r.publishedAt))}</small></td>
-                  <td class="num"><strong>${count(views(r))}</strong></td>
-                  <td class="num">${firstDay(r) === undefined ? `<span class="muted">—</span>` : count(firstDay(r)!)}</td>
-                  ${cols.map((p) => workCell(r.works[p.id])).join("")}</tr>`,
-                )
-                .join("")}</tbody></table>`
+          state.dataCardsOpen
+            ? `<div class="scroll-box" data-scroll="data-cards"><div class="stat-cards">${cards.map((p) => platformCard(p, info.running, active.has(p.id))).join("")}</div></div>`
+            : `<p class="muted"><small>已收起 ${cards.length} 个平台卡片，点「展开」查看各平台粉丝与读取状态。</small></p>`
         }
-        <div class="muted"><small>数字是播放（文章是阅读），鼠标移到格子上看点赞、评论、分享、收藏和各时间点的播放。列出近 60 天发布的作品。</small></div>
+        ${info.auto ? "" : `<div class="muted"><small>自动读取已在设置里关闭，只在点「立即读取」时读。</small></div>`}
+      </div>
+      <div class="section">
+        <div class="r-sec-head">
+          <h3>作品数据 <small class="muted">近 60 天，${info.groups.length} 条</small></h3>
+          <button class="ghost sm" data-act="toggle-data-works">${state.dataWorksOpen ? "收起" : "展开"}</button>
+        </div>
+        ${
+          state.dataWorksOpen
+            ? `<div class="data-bar">
+                <div class="kind-tabs inline">${tab("video", "视频")}${tab("article", "文章")}</div>
+                <input id="stats-search" type="search" placeholder="搜索作品标题" value="${esc(state.statsQuery)}">
+                <select id="stats-days" title="按发布时间筛选">
+                  <option value="0" ${state.statsDays === 0 ? "selected" : ""}>近 60 天</option>
+                  <option value="30" ${state.statsDays === 30 ? "selected" : ""}>近 30 天</option>
+                  <option value="7" ${state.statsDays === 7 ? "selected" : ""}>近 7 天</option>
+                </select>
+                <label class="r-check"><input id="stats-hide-empty" type="checkbox" ${state.statsHideEmpty ? "checked" : ""}> 隐藏空列</label>
+                <div class="segmented">${sortBtn("time", "按发布时间")}${sortBtn("views", "按总播放")}</div>
+              </div>
+              <div class="stats-scroll scroll-box" data-scroll="data-works" id="stats-table-wrap">${statsTableMarkup(info)}</div>
+              <div class="muted"><small>数字是播放（文章是阅读），鼠标移到格子上看点赞、评论、分享、收藏和各时间点的播放。</small></div>`
+            : `<p class="muted"><small>已收起，点「展开」查看作品播放明细。</small></p>`
+        }
       </div>
     </div>`;
 }
@@ -1196,17 +1295,38 @@ function renderData() {
 function dailySection(info: StatsInfo) {
   const month = days(info.daily ?? {}, 30);
   const yesterday = month.at(-2)!;
+  const dayBefore = month.at(-3)!;
   const week = month.slice(-7).reduce((t, d) => t + d.views, 0);
+  const prevWeek = month.slice(-14, -7).reduce((t, d) => t + d.views, 0);
+  const monthViews = month.reduce((t, d) => t + d.views, 0);
   const any = month.some((d) => d.views > 0);
   const fans = info.platforms.reduce((n, p) => n + (p.followers.at(-1)?.count ?? 0), 0);
+  const fansDelta = info.platforms.reduce((n, p) => n + (followerDelta(p.followers).delta ?? 0), 0);
+  const peak = month.reduce((best, d) => (d.views > best.views ? d : best), month[0]!);
+  const avg = Math.round(monthViews / month.length);
+  const deltaPill = (now: number, before: number) => {
+    if (!before) return "";
+    const pct = Math.round(((now - before) / before) * 100);
+    return ` <span class="pill ${now >= before ? "ok" : "warn"}">${now >= before ? "+" : ""}${pct}%</span>`;
+  };
   return `<div class="section">
-    <div class="stat-cards kpis">
-      <div class="stat-card"><div class="stat-name">总粉丝</div><div class="stat-num">${count(fans)}</div><div class="stat-delta">${info.platforms.length} 个平台</div></div>
-      <div class="stat-card"><div class="stat-name">昨日新增播放</div><div class="stat-num">${any ? count(yesterday.views) : "—"}</div><div class="stat-delta">${esc(yesterday.date.slice(5))}</div></div>
-      <div class="stat-card"><div class="stat-name">近 7 天新增播放</div><div class="stat-num">${any ? count(week) : "—"}</div><div class="stat-delta">含今天</div></div>
+    <div class="stat-cards kpis kpis-4">
+      <div class="stat-card"><div class="stat-name">总粉丝</div><div class="stat-num">${count(fans)}</div><div class="stat-delta ${fansDelta > 0 ? "up" : fansDelta < 0 ? "down" : ""}">${fansDelta ? `近 7 天 ${signed(fansDelta)}` : `${info.platforms.length} 个平台`}</div></div>
+      <div class="stat-card"><div class="stat-name">昨日新增播放</div><div class="stat-num">${any ? count(yesterday.views) : "—"}</div><div class="stat-delta">${esc(yesterday.date.slice(5))}${any ? deltaPill(yesterday.views, dayBefore.views) : ""}</div></div>
+      <div class="stat-card"><div class="stat-name">近 7 天新增播放</div><div class="stat-num">${any ? count(week) : "—"}</div><div class="stat-delta">含今天${any ? deltaPill(week, prevWeek) : ""}</div></div>
+      <div class="stat-card"><div class="stat-name">近 30 天累计</div><div class="stat-num">${any ? count(monthViews) : "—"}</div><div class="stat-delta">${any ? `日均 ${count(avg)}` : `共 ${info.groups.length} 篇`}</div></div>
     </div>
-    <h3>每日新增播放 <small class="muted">近 30 天，全部平台，按读取时间计入当天</small></h3>
-    ${any ? `<div class="chart" id="daily-chart"></div>` : `<p class="muted"><small>每次读取后和上一次比，算出各作品新增的播放；读取两次以上就有了。</small></p>`}
+    <div class="r-sec-head">
+      <h3>每日新增播放 <small class="muted">近 30 天，全部平台${any ? ` · 峰值 ${Number(peak.date.slice(5, 7))}/${Number(peak.date.slice(8, 10))}（${count(peak.views)}）` : ""}</small></h3>
+      <button class="ghost sm" data-act="toggle-data-daily">${state.dataDailyOpen ? "收起" : "展开"}</button>
+    </div>
+    ${
+      !state.dataDailyOpen
+        ? `<p class="muted"><small>图表已收起，点「展开」查看。</small></p>`
+        : any
+          ? `<div class="chart" id="daily-chart"></div>`
+          : `<p class="muted"><small>每次读取后和上一次比，算出各作品新增的播放；读取两次以上就有了。</small></p>`
+    }
   </div>`;
 }
 
@@ -1233,8 +1353,8 @@ events.showView.on(async (v) => {
 });
 
 events.radarUpdated.on((info) => {
-  takeRadar(info);
-  if (state.view === "topics") render();
+  const progressOnly = takeRadar(info);
+  if (state.view === "topics" && !(progressOnly && updateRadarStatus())) render();
 });
 
 // ---- Settings ----
@@ -1521,6 +1641,20 @@ view.addEventListener("input", (e) => {
     if (list) list.innerHTML = materialItems(shownMaterials());
     return;
   }
+  if (el.id === "stats-search") {
+    state.statsQuery = el.value;
+    const wrap = document.querySelector("#stats-table-wrap");
+    if (wrap && state.stats) wrap.innerHTML = statsTableMarkup(state.stats);
+    return;
+  }
+  if (el.id === "stats-days") {
+    state.statsDays = Number(el.value) || 0;
+    return render();
+  }
+  if (el.id === "stats-hide-empty") {
+    state.statsHideEmpty = el.checked;
+    return render();
+  }
   const key = el.dataset.ui;
   if (!key || !state.settings) return;
   const info = structuredClone(state.settings);
@@ -1601,6 +1735,10 @@ view.addEventListener("click", async (e) => {
     state.statsSort = d.statsSort as "time" | "views";
     return render();
   }
+  if (d.taskStatus !== undefined) {
+    state.taskStatus = d.taskStatus as typeof state.taskStatus;
+    return render();
+  }
   if (d.login) return login(d.login);
   if (d.check) {
     const a = await check(d.check);
@@ -1657,11 +1795,35 @@ view.addEventListener("click", async (e) => {
     return renderBadge();
   }
 
+  if (d.collectOne) {
+    if (await attempt(async () => (await Data.collectOne(d.collectOne!), true))) toast(`开始读取 ${platformName(d.collectOne)} 数据`);
+    return;
+  }
+
   const sel = state.materials.find((m) => m.id === state.selected);
   switch (d.act) {
     case "collect":
       if (await attempt(async () => (await Data.collect(), true))) toast("开始读取各平台数据，浏览器会打开一会儿");
       return;
+    case "collect-failed":
+      if (await attempt(async () => (await Data.collectFailed(), true))) toast("开始补读失败或未读取的平台");
+      return;
+    case "cancel-collect":
+      await attempt(() => Data.cancelCollect());
+      toast("已请求取消读取，正在收尾…");
+      return;
+    case "toggle-data-cards":
+      state.dataCardsOpen = !state.dataCardsOpen;
+      return render();
+    case "toggle-data-idle":
+      state.dataHideIdle = !state.dataHideIdle;
+      return render();
+    case "toggle-data-daily":
+      state.dataDailyOpen = !state.dataDailyOpen;
+      return render();
+    case "toggle-data-works":
+      state.dataWorksOpen = !state.dataWorksOpen;
+      return render();
     case "kind":
       state.kind = d.kind as "video" | "article";
       // Re-rendering the whole schedule view would drop unsaved edits.
@@ -1870,4 +2032,4 @@ await initLicense({ toast, ask, settingsShown: () => state.view === "settings" }
 applyLook(state.settings);
 setView("library");
 
-initRadar({ toast, render });
+initRadar({ toast, render, ask });
