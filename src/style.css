@@ -604,7 +604,12 @@ button.more { width: 100%; margin-top: 10px; }
 .chart .bar { fill: url(#bar-grad); transition: opacity 0.12s; }
 .chart .hit { fill: transparent; }
 .chart .col.dim .bar { opacity: 0.4; }
-.chart-tip { position: absolute; z-index: 2; pointer-events: none; min-width: 140px; background: var(--text); color: var(--panel); border-radius: var(--radius-sm); padding: 8px 10px; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; box-shadow: 0 4px 16px rgb(0 0 0 / 0.2); }
+.chart .col { cursor: pointer; }
+.chart .col.on .bar { opacity: 1; }
+.chart-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 26px; margin-bottom: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.chart-detail > b { font-size: 13px; margin-right: 4px; }
+.chart-detail .chip-sm { padding: 1px 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); }
+.chart-detail .chip-sm b { color: var(--text); font-weight: 600; }
 .row-sb { display: flex; justify-content: space-between; gap: 12px; }
 .stat-num .spark { display: inline-block; vertical-align: middle; margin-left: 8px; width: 80px; height: 28px; }
 .spark .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }

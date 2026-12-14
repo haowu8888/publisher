@@ -78,6 +78,17 @@ func TestDailyGains(t *testing.T) {
 	if g := d.Works["p/new"].Gains; g["2026-12-09"] != 50 || g["2026-12-10"] != 30 {
 		t.Fatalf("gains = %v", g)
 	}
+	// A read listing a work twice, once without its counts, or showing fewer
+	// views, gains nothing, and the next read only what it really rose.
+	zero := old
+	zero.Metrics = Metrics{}
+	read(at.Add(17*time.Hour), old, zero)
+	read(at.Add(18*time.Hour), zero)
+	old.Metrics.Views = 1040
+	read(at.Add(19*time.Hour), old)
+	if g := s.Data().Daily["p"]["2026-12-10"]; g.Views != 40 {
+		t.Fatalf("12-10 after a bad read = %+v", g)
+	}
 	if err := s.MarkFull(at); err != nil {
 		t.Fatal(err)
 	}

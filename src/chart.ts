@@ -1,5 +1,5 @@
-// The 数据 page's charts: each day's new views as bars (hover for the
-// platforms), and a platform's followers as a small line.
+// The 数据 page's charts: each day's new views as bars (hover or click for
+// the platforms), and a platform's followers as a small line.
 import { esc } from "./util";
 
 // count shows a count the way the platforms do: 1.2万 past ten thousand.
@@ -29,7 +29,8 @@ function niceMax(v: number) {
   return [1, 2, 5, 10].map((m) => m * p).find((m) => m >= v)!;
 }
 
-// drawBars draws the days into box, with a tooltip of the platforms.
+// drawBars draws the days into box, with a line above telling a day's
+// platforms.
 export function drawBars(box: HTMLElement, month: Day[], names: Record<string, string>) {
   const W = Math.max(box.clientWidth, 280);
   const H = 180;
@@ -62,32 +63,37 @@ export function drawBars(box: HTMLElement, month: Day[], names: Record<string, s
       .map((d, i) => `<g class="col" data-i="${i}"><rect class="hit" x="${left + i * band}" y="${top}" width="${band}" height="${H - top}"/><path class="bar" d="${bar(left + i * band + (band - bw) / 2, d.views)}"/></g>`)
       .join("")}
     ${labels.map((i) => `<text class="axis" x="${left + i * band + band / 2}" y="${H - 4}" text-anchor="middle">${md(month[i]!.date)}</text>`).join("")}
-  </svg><div class="chart-tip" hidden></div>`;
-  const tip = box.querySelector<HTMLElement>(".chart-tip")!;
+  </svg>`;
+  box.insertAdjacentHTML("afterbegin", `<div class="chart-detail"></div>`);
+  const detail = box.querySelector<HTMLElement>(".chart-detail")!;
   const cols = [...box.querySelectorAll<SVGGElement>(".col")];
-  const hide = () => {
-    tip.hidden = true;
-    cols.forEach((c) => c.classList.remove("dim"));
+  // The line above the bars tells a day's platforms, so nothing covers the
+  // chart or the page below it: the hovered day, else the clicked one, else
+  // the last day with views.
+  let pinned = month.length - 1;
+  while (pinned > 0 && month[pinned]!.views <= 0) pinned--;
+  const tell = (i: number, hovering: boolean) => {
+    cols.forEach((c, k) => c.classList.toggle("dim", hovering && k !== i));
+    cols.forEach((c, k) => c.classList.toggle("on", k === i));
+    const d = month[i];
+    if (!d) return void (detail.innerHTML = "");
+    const by = d.by.filter((x) => x.views > 0).sort((a, b) => b.views - a.views);
+    detail.innerHTML = `<b>${md(d.date)} 新增播放 ${count(d.views)}</b>${by
+      .map((x) => `<span class="chip-sm">${esc(names[x.platform] ?? x.platform)} <b>${count(x.views)}</b></span>`)
+      .join("")}${by.length ? "" : `<span class="muted">没有新增</span>`}`;
   };
-  const show = (e: Event) => {
-    const g = (e.target as Element).closest<SVGGElement>(".col");
-    if (!g) return hide();
-    const d = month[Number(g.dataset.i)]!;
-    cols.forEach((c) => c.classList.toggle("dim", c !== g));
-    tip.innerHTML = `<b>${md(d.date)} 新增播放 ${count(d.views)}</b>${d.by
-      .filter((x) => x.views > 0)
-      .sort((a, b) => b.views - a.views)
-      .map((x) => `<div class="row-sb"><span>${esc(names[x.platform] ?? x.platform)}</span><span>${count(x.views)}</span></div>`)
-      .join("")}`;
-    tip.hidden = false;
-    const rb = box.getBoundingClientRect();
-    const gb = g.getBoundingClientRect();
-    tip.style.left = `${Math.min(Math.max(0, gb.left - rb.left + gb.width / 2 - tip.offsetWidth / 2), rb.width - tip.offsetWidth)}px`;
-    tip.style.top = `${Math.max(0, gb.top - rb.top + 10)}px`;
-  };
+  const at = (e: Event) => (e.target as Element).closest<SVGGElement>(".col");
   const svg = box.querySelector("svg")!;
-  svg.addEventListener("pointermove", show);
-  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("pointermove", (e) => {
+    const g = at(e);
+    if (g) tell(Number(g.dataset.i), true);
+  });
+  svg.addEventListener("pointerleave", () => tell(pinned, false));
+  svg.addEventListener("click", (e) => {
+    const g = at(e);
+    if (g) pinned = Number(g.dataset.i);
+  });
+  tell(pinned, false);
 }
 
 // spark draws a platform's followers as a small line, its last count marked.

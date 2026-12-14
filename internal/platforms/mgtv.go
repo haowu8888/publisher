@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -25,8 +28,13 @@ func publishMgtv(ctx context.Context, b *browser.Browser, j Job) error {
 	if err != nil {
 		return err
 	}
+	video, cleanup, err := mgtvFile(m.VideoPath)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	const titleSel = `input[placeholder^="视频标题"]`
-	if err := startUpload(ctx, page, `input.el-upload__input[accept^="video"]`, "7.mgtv.com", m.VideoPath, titleSel); err != nil {
+	if err := mgtvStartUpload(ctx, page, j, `input.el-upload__input[accept^="video"]`, video, titleSel); err != nil {
 		return err
 	}
 	dismissGuides(page)
@@ -89,6 +97,92 @@ func publishMgtv(ctx context.Context, b *browser.Browser, j Job) error {
 		return err
 	}
 	return finish(page, j, "发布成功"+note)
+}
+
+// mgtvStartUpload gives the upload page the video once and waits for the
+// form. The page first reads the whole file (base64 and MD5) before it asks
+// for an upload token, which takes minutes for a big video, and it counts
+// every file it is given: a second one, as startUpload gives when nothing
+// shows in 15 seconds, turns it into its batch upload, which only saves
+// the videos as drafts and never shows the form (2026-12-12).
+func mgtvStartUpload(ctx context.Context, page *rod.Page, j Job, sel, path, formSel string) error {
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("文件不可读: %w", err)
+	}
+	if _, err := waitElement(ctx, page, sel, "7.mgtv.com"); err != nil {
+		return err
+	}
+	if err := sleep(ctx, 2*time.Second); err != nil {
+		return err
+	}
+	in, err := page.Element(sel)
+	if err != nil {
+		return err
+	}
+	if err := in.SetFiles([]string{path}); err != nil {
+		return err
+	}
+	start := time.Now()
+	for {
+		if ok, _, _ := page.Timeout(evalTimeout).Has(formSel); ok {
+			return nil
+		}
+		if time.Since(start) > 5*time.Minute {
+			if notes := pageNotes(page); notes != "" {
+				return fmt.Errorf("选了视频 5 分钟还没出现填写表单，页面显示：%s", notes)
+			}
+			return errors.New("选了视频 5 分钟还没出现填写表单，发布页可能已改版")
+		}
+		j.Report(fmt.Sprintf("准备上传视频（已用 %s）", time.Since(start).Round(time.Second)))
+		if err := sleep(ctx, 2*time.Second); err != nil {
+			return err
+		}
+	}
+}
+
+// mgtvFile gives the video by a name with a single dot. The page takes
+// what follows the first dot of the name for the file type it asks the
+// upload token for, so 新闻46_GPT-6.3Astra.mp4 gets none and the page then
+// does nothing and says nothing (2026-12-12). Such a video goes as a link,
+// or a copy, in a temporary folder, which cleanup removes once the upload
+// is done.
+func mgtvFile(path string) (string, func(), error) {
+	ext := filepath.Ext(path)
+	stem := strings.TrimSuffix(filepath.Base(path), ext)
+	if !strings.Contains(stem, ".") {
+		return path, func() {}, nil
+	}
+	dir, err := os.MkdirTemp("", "publisher-mgtv-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	dst := filepath.Join(dir, strings.ReplaceAll(stem, ".", "_")+ext)
+	if os.Link(path, dst) == nil {
+		return dst, cleanup, nil
+	}
+	if err := copyFile(path, dst); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("复制视频失败: %w", err)
+	}
+	return dst, cleanup, nil
+}
+
+func copyFile(src, dst string) error {
+	r, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	w, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(w, r); err != nil {
+		w.Close()
+		return err
+	}
+	return w.Close()
 }
 
 // mgtvTitleMin is the shortest title Mango TV takes.

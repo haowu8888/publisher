@@ -343,20 +343,47 @@ func ydVideoCover(ctx context.Context, page *rod.Page, path string) error {
 
 // ydSubmit clicks the editor's 发布, enabled once all is uploaded, answers
 // the 你确定要发布吗？ dialog it opens, and waits for the page saying
-// 发布成功.
+// 发布成功. Yidian's publish request at times fails with 请求超时，请稍后
+// 重试!, the post left a draft and the form as it was; then, unless the
+// post went out after all, 发布 is clicked again.
 func ydSubmit(ctx context.Context, page *rod.Page, j Job, sel, note string) error {
 	j.Report("提交发布")
-	startNotes(page)
-	if err := clickVisible(ctx, page, sel+`:not(.mp-btn-disabled)`, "^发布$", 30*time.Second); err != nil {
-		return err
-	}
-	if err := clickVisible(ctx, page, `.dialog.showDialogBody .btn-container button.mp-btn-primary`, "^确定$", 10*time.Second); err != nil {
-		return errors.New("没有弹出「你确定要发布吗？」，发布页可能已改版")
-	}
-	if err := waitPublished(ctx, page, []string{"successGuide"}, "发布成功"); err != nil {
-		return err
+	start := time.Now()
+	for try := 1; ; try++ {
+		startNotes(page)
+		if err := clickVisible(ctx, page, sel+`:not(.mp-btn-disabled)`, "^发布$", 30*time.Second); err != nil {
+			return err
+		}
+		if err := clickVisible(ctx, page, `.dialog.showDialogBody .btn-container button.mp-btn-primary`, "^确定$", 10*time.Second); err != nil {
+			return errors.New("没有弹出「你确定要发布吗？」，发布页可能已改版")
+		}
+		err := waitPublishedFor(ctx, page, []string{"successGuide"}, "发布成功", 60*time.Second)
+		if err == nil {
+			break
+		}
+		if try == 3 || ctx.Err() != nil || !strings.Contains(newNotes(page), "请求超时") {
+			return err
+		}
+		if ydPublished(page, start) {
+			break
+		}
+		j.Report(fmt.Sprintf("一点号发布请求超时，重新提交（第 %d 次）", try+1))
+		if err := sleep(ctx, 5*time.Second); err != nil {
+			return err
+		}
 	}
 	return finish(page, j, "发布成功"+note)
+}
+
+// ydPublished tells whether a post was published since start: Yidian
+// lists a draft with status 0 and no date.
+func ydPublished(page *rod.Page, start time.Time) bool {
+	res, err := page.Timeout(evalTimeout).Eval(`async (since) => {
+		const r = await fetch("/model/Article?page=1&page_size=5&status=0,1,2,3,4,5,6,7,9,14,15&type=all&article_type=&push_status=&title=");
+		const posts = (await r.json()).posts || [];
+		return posts.some((p) => p.status !== 0 && Number(p.date) >= since);
+	}`, start.Add(-time.Minute).UnixMilli())
+	return err == nil && res.Value.Bool()
 }
 
 // ydArticle writes an article. The body is a MediumEditor; pictures in it

@@ -80,11 +80,28 @@ const neField = `(label) => [...document.querySelectorAll(".ne-easy-form-field")
 
 var neCount = regexp.MustCompile(`今日已发布\s*(\d+)\s*/\s*(\d+)`)
 
-// neQuota fails when the day's publishes are used up, as the form says in
-// sel (今日已发布 n/max). An account under review has none (0/0).
+// neBanned is the form's warning when the account may not publish
+// (「您的账号已经被永久禁言」, 2026-12-14): 发布 stays disabled, saying
+// nothing else.
+func neBanned(page *rod.Page) string {
+	res, err := page.Timeout(evalTimeout).Eval(`() => [...document.querySelectorAll(".alert")]
+		.filter((e) => e.getClientRects().length).map((e) => e.innerText.trim())
+		.find((t) => /禁言|封禁|禁止发布|限制发布/.test(t)) ?? ""`)
+	if err != nil {
+		return ""
+	}
+	return res.Value.Str()
+}
+
+// neQuota fails when the account is banned (neBanned) or the day's
+// publishes are used up, as the form says in sel (今日已发布 n/max). An
+// account under review has none (0/0).
 func neQuota(ctx context.Context, page *rod.Page, sel string) error {
 	var text string
 	for deadline := time.Now().Add(10 * time.Second); ; {
+		if ban := neBanned(page); ban != "" {
+			return errors.New("网易号不能发布：" + ban)
+		}
 		res, err := page.Timeout(evalTimeout).Eval(`(sel) => document.querySelector(sel)?.textContent ?? ""`, sel)
 		if err == nil {
 			text = res.Value.Str()
@@ -456,6 +473,9 @@ func neSubmit(ctx context.Context, page *rod.Page, j Job, note string) error {
 	// form, so a click is never repeated after the page has answered.
 	startNotes(page, nePanels)
 	for try := 1; ; try++ {
+		if ban := neBanned(page); ban != "" {
+			return errors.New("网易号不能发布：" + ban)
+		}
 		if err := clickVisible(ctx, page, "button.ne-button-color-primary", "^发布$", 10*time.Second); err != nil {
 			return err
 		}

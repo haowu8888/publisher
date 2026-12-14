@@ -12,18 +12,18 @@ $ mygo build -platform "windows/amd64"
   web | rendering chunks...
   web | computing gzip size...
   web | dist/index.html                   4.57 kB │ gzip:  1.34 kB
-  web | dist/assets/index-_PbC0a_X.css   35.46 kB │ gzip:  7.53 kB
-  web | dist/assets/index-B5dBO2Vk.js   114.71 kB │ gzip: 38.30 kB
+  web | dist/assets/index-MUosz3DR.css   35.65 kB │ gzip:  7.57 kB
+  web | dist/assets/index-BBhSh1fR.js   114.75 kB │ gzip: 38.31 kB
   web |
-  web | [32m✓ built in 307ms[39m
-  √ Built the frontend  1.7s
+  web | [32m✓ built in 306ms[39m
+  √ Built the frontend  2.4s
   o Compiling windows/amd64
-  √ Compiled windows/amd64  6.3s
+  √ Compiled windows/amd64  8.3s
   o Creating publisher-setup-0.1.0-amd64.exe
-  √ Created publisher-setup-0.1.0-amd64.exe  20.8s
+  √ Created publisher-setup-0.1.0-amd64.exe  21.0s
   i Copied 2 resources next to the executable
 
-  √ Built Publisher 0.1.0 in 38.3s
+  √ Built Publisher 0.1.0 in 41.4s
 
     build/windows-amd64/
       Publisher.exe                      18.7 MB

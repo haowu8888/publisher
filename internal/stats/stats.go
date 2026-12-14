@@ -166,10 +166,31 @@ func (s *Store) Record(platform string, works []Work, followers int64, now time.
 			break
 		}
 	}
-	var gain Gain
+	// A work listed twice in one read (a pinned one, or a second list the
+	// page fetched with the counts left out) counts once, with its higher
+	// views; otherwise the lower one is kept and the next read gains it all
+	// again.
+	seen := map[string]int{}
+	var list []Work
 	for _, w := range works {
 		w.Platform = platform
+		if i, ok := seen[w.Key()]; ok {
+			if w.Metrics.Views > list[i].Metrics.Views {
+				list[i] = w
+			}
+			continue
+		}
+		seen[w.Key()] = len(list)
+		list = append(list, w)
+	}
+	var gain Gain
+	for _, w := range list {
 		old := s.d.Works[w.Key()]
+		if old != nil && w.Metrics.Views < old.Metrics.Views {
+			// Views do not go down; a read that shows fewer (as 0 on
+			// 2026-12-12 on Kuaishou) is wrong and keeps the counts before.
+			w.Metrics = old.Metrics
+		}
 		var g Metrics
 		if old != nil {
 			w.MaterialID, w.Marks, w.Gains = old.MaterialID, old.Marks, old.Gains
@@ -219,7 +240,7 @@ func (s *Store) Record(platform string, works []Work, followers int64, now time.
 		}
 		s.d.Followers[platform][now.Format(time.DateOnly)] = followers
 	}
-	s.d.Runs[platform] = Run{At: now, Works: len(works)}
+	s.d.Runs[platform] = Run{At: now, Works: len(list)}
 	s.d.LastRun = now
 	return s.save()
 }
