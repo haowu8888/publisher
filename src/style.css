@@ -183,6 +183,8 @@ button.ghost.on { color: var(--accent); }
 .field > label { font-weight: 600; font-size: 13px; }
 .limit { color: var(--muted); font-size: 12px; }
 .limit .over { color: var(--warn); font-weight: 600; }
+#word-hits .words { display: flex; flex-wrap: wrap; gap: 4px; }
+#word-hits .pill { cursor: help; }
 .path { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); word-break: break-all; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .collections { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }

@@ -39,11 +39,9 @@ func main() {
 	if len(os.Args) > 3 {
 		mode = store.Mode(os.Args[3])
 	}
-	if p.Check != nil {
-		if err := p.Check(*m, mode); err != nil {
-			fmt.Println("check:", err)
-			os.Exit(1)
-		}
+	if err := p.Allow(*m, mode); err != nil {
+		fmt.Println("check:", err)
+		os.Exit(1)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()

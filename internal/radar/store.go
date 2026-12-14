@@ -35,8 +35,11 @@ type Topic struct {
 	Verify int    `json:"verify"`
 	// Fit is how the model expects it to do on this account; nil when the
 	// account had too few works to judge by.
-	Fit        *int      `json:"fit"`
-	Why        string    `json:"why,omitempty"`
+	Fit *int   `json:"fit"`
+	Why string `json:"why,omitempty"`
+	// Risk is what the model says Chinese platforms may take down or hold
+	// back in it (VPNs, politics, rumours about companies), if anything.
+	Risk       string    `json:"risk,omitempty"`
 	DoneBefore bool      `json:"doneBefore,omitempty"`
 	FirstAt    time.Time `json:"firstAt"`
 	CreatedAt  time.Time `json:"createdAt"`

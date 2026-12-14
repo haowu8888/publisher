@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"publisher/internal/wording"
 )
 
 // Overview is everything the topics page and the API show.
@@ -47,7 +49,8 @@ func (r *Radar) Overview(now time.Time) Overview {
 // Handler is the radar's HTTP API, for the writing skills (in a container,
 // through radar.haowu.fun) and the toolbox (on this machine), which send
 // the settings' token: the topics, the day's picks, the topics picked,
-// marking one, a run now, and showing the app's 选题 page (onShow, for the
+// marking one, a run now, checking a text for words platforms forbid
+// (wording), and showing the app's 选题 page (onShow, for the
 // toolbox's reminder). onChange hears of a mark or a run.
 func (r *Radar) Handler(onChange, onShow func()) http.Handler {
 	send := func(w http.ResponseWriter, status int, v any) {
@@ -89,6 +92,13 @@ func (r *Radar) Handler(onChange, onShow func()) http.Handler {
 			send(w, 200, map[string]any{"topics": r.Picked(now)})
 		case req.URL.Path == "/api/digest" && req.Method == http.MethodGet:
 			send(w, 200, map[string]any{"digest": r.Digest(now.Format(time.DateOnly), now, false)})
+		case req.URL.Path == "/api/check" && req.Method == http.MethodPost:
+			var t wording.Text
+			if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<20)).Decode(&t); err != nil {
+				send(w, 400, map[string]string{"error": "请求格式不对"})
+				return
+			}
+			send(w, 200, map[string]any{"hits": wording.Check(t)})
 		case req.URL.Path == "/api/show" && req.Method == http.MethodPost:
 			onShow()
 			send(w, 200, map[string]bool{"ok": true})

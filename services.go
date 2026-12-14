@@ -22,6 +22,7 @@ import (
 	"publisher/internal/queue"
 	"publisher/internal/schedule"
 	"publisher/internal/store"
+	"publisher/internal/wording"
 
 	"github.com/egoist/mygo"
 	"github.com/go-rod/rod/lib/proto"
@@ -426,6 +427,12 @@ func (l *Library) Unpublish(id, platform string) (store.Material, error) {
 	return m, err
 }
 
+// CheckWords finds the words platforms forbid or hold back in a title,
+// text and tags being edited, for the material editor.
+func (l *Library) CheckWords(title, text string, tags []string) []wording.Hit {
+	return wording.Check(wording.Text{Title: title, Text: text, Tags: tags})
+}
+
 // DeleteMany removes the materials ids and returns those it removed; their
 // tasks and files stay. One with a task queued or running stays.
 func (l *Library) DeleteMany(ids []string) ([]string, error) {
@@ -782,6 +789,8 @@ type PendingMaterial struct {
 	// File is the name of its video or article file.
 	File   string `json:"file,omitempty"`
 	Images int    `json:"images,omitempty"`
+	// Words are the words platforms forbid or hold back in it.
+	Words []wording.Hit `json:"words,omitempty"`
 }
 
 // Get returns the schedule.
@@ -803,7 +812,8 @@ func (x *Scheduler) info(sc store.Schedule) ScheduleInfo {
 	}
 	for _, m := range pending {
 		p := PendingMaterial{ID: m.ID, Title: m.Title, Kind: m.Kind, Platforms: schedule.Targets(sc, m),
-			Cover: coverURL(m), Summary: summary(m), Tags: m.Tags, File: filepath.Base(m.VideoPath + m.ArticlePath), Images: len(m.Images)}
+			Cover: coverURL(m), Summary: summary(m), Tags: m.Tags, File: filepath.Base(m.VideoPath + m.ArticlePath), Images: len(m.Images),
+			Words: wording.Check(platforms.Wording(m))}
 		if r := runs[m.Kind]; len(r) > 0 {
 			p.At = r[min(seen[m.Kind]/max(sc.PerRun[m.Kind], 1), len(r)-1)]
 		}
@@ -940,7 +950,6 @@ func cleanTimes(in []string) ([]string, error) {
 
 // RunNow publishes the next materials right away.
 func (x *Scheduler) RunNow() ScheduleInfo { return x.info(x.sched.Run()) }
-
 
 // statements are the creation statements Bilibili offers, in its words.
 var statements = []string{"内容无需标注", "含AI生成内容", "含虚构演绎内容"}

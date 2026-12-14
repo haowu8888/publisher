@@ -15,6 +15,7 @@ import (
 	"publisher/internal/browser"
 	"publisher/internal/cookiesync"
 	"publisher/internal/store"
+	"publisher/internal/wording"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/input"
@@ -107,6 +108,31 @@ func (p *Platform) Ready() bool { return p.Publish != nil }
 
 // Takes reports whether p publishes materials of kind k.
 func (p *Platform) Takes(k store.Kind) bool { return slices.Contains(p.Kinds, k) }
+
+// Allow refuses a material the platform cannot publish in mode: its own
+// Check, and in auto mode words the platform forbids (wording's red
+// lines), which a material published by itself must not carry.
+func (p *Platform) Allow(m store.Material, mode store.Mode) error {
+	if p.Check != nil {
+		if err := p.Check(m, mode); err != nil {
+			return err
+		}
+	}
+	if mode == store.ModeAuto {
+		return wording.Blocked(wording.On(wording.Check(Wording(m)), p.ID))
+	}
+	return nil
+}
+
+// Wording is what wording checks of a material: its title, its text (a
+// video's description, an article's body) and its tags.
+func Wording(m store.Material) wording.Text {
+	text := m.Description
+	if m.Kind == store.KindArticle {
+		text = m.Body
+	}
+	return wording.Text{Title: m.Title, Text: text, Tags: m.Tags}
+}
 
 // Limits are the most characters a platform takes in a title and in a
 // text, a video's description or an article's text; publishing cuts what

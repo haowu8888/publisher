@@ -51,6 +51,15 @@ export interface Gain {
   comments: number;
 }
 
+export interface Hit {
+  word: string;
+  field: string;
+  kind: string;
+  block?: boolean;
+  fix: string;
+  platforms?: string[];
+}
+
 export interface Import {
   coverSuffix?: string;
   noCaption?: boolean;
@@ -159,6 +168,8 @@ export interface PendingMaterial {
   /** File is the name of its video or article file. */
   file?: string;
   images?: number;
+  /** Words are the words platforms forbid or hold back in it. */
+  words?: Hit[];
 }
 
 /** PlatformStats is a platform's followers and how its last read went. */
@@ -408,6 +419,7 @@ export interface TopicView {
   verify: number;
   fit: number | null;
   why?: string;
+  risk?: string;
   doneBefore?: boolean;
   firstAt: string;
   createdAt: string;
@@ -555,6 +567,13 @@ export const Library = {
   /** AddFolder asks for a folder to sync from as well. */
   addFolder(): Promise<FolderInfo[]> {
     return call("Library.AddFolder");
+  },
+  /**
+   * CheckWords finds the words platforms forbid or hold back in a title,
+   * text and tags being edited, for the material editor.
+   */
+  checkWords(title: string, text: string, tags: string[]): Promise<Hit[]> {
+    return call("Library.CheckWords", title, text, tags);
   },
   /** ClearCover removes a material's cover. */
   clearCover(id: string): Promise<Material> {

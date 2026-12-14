@@ -162,6 +162,8 @@ func Targets(sc store.Schedule, m store.Material) []string {
 		if p == nil || !p.Ready() || !p.Takes(m.Kind) {
 			continue
 		}
+		// Not Allow: a material with words a platform forbids stays pending
+		// and fails to queue, which the run's result names.
 		if p.Check != nil && p.Check(m, store.ModeAuto) != nil {
 			continue
 		}

@@ -373,6 +373,7 @@ type answer struct {
 		Fit     *float64 `json:"fit"`
 		Done    bool     `json:"done"`
 		Why     string   `json:"why"`
+		Risk    string   `json:"risk"`
 	} `json:"new"`
 }
 
@@ -468,7 +469,7 @@ func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]st
 			n := a.New
 			t := &Topic{
 				ID: r.st.s.NextID, Title: cut(n.Title, 80), Summary: cut(n.Summary, 400), Form: n.Form,
-				News: clamp(n.News), Verify: clamp(n.Verify), Why: cut(n.Why, 200), DoneBefore: n.Done,
+				News: clamp(n.News), Verify: clamp(n.Verify), Why: cut(n.Why, 200), Risk: cut(strings.TrimSpace(n.Risk), 200), DoneBefore: n.Done,
 				FirstAt: it.PublishedAt, CreatedAt: now, Status: "open",
 			}
 			if !slices.Contains(Forms, t.Form) {
@@ -963,7 +964,7 @@ const ScoringPrompt = `你是一个中文 AI 科技自媒体的选题编辑。�
 - relevant=false：和 AI 无关、纯广告/招聘/活动通知、或对中文受众没有意义。
 - 和「已有选题」是同一件事：{"i":0,"relevant":true,"primary":false,"topic":<已有选题 id>}
 - 和本批里更早一条新报道是同一件事：{"i":3,"relevant":true,"primary":false,"same_as":<那条的 i>}
-- 新的一件事：{"i":1,"relevant":true,"primary":<true/false>,"new":{"title":"中文选题标题，15–30 字，像一条新闻标题，说清谁做了什么","summary":"中文摘要 2–3 句，只写报道里有的事实，带关键数字和日期","form":"图文|新闻|日报","news":0-10,"verify":0-10,"fit":0-10,"done":<true/false>,"why":"一句话：为什么值得做或不值得做"}}
+- 新的一件事：{"i":1,"relevant":true,"primary":<true/false>,"new":{"title":"中文选题标题，15–30 字，像一条新闻标题，说清谁做了什么","summary":"中文摘要 2–3 句，只写报道里有的事实，带关键数字和日期","form":"图文|新闻|日报","news":0-10,"verify":0-10,"fit":0-10,"done":<true/false>,"why":"一句话：为什么值得做或不值得做","risk":"国内平台风险，一句话；没有就空字符串"}}
 
 判断「同一件事」看事件本身（同一个发布、同一笔交易、同一个判决），不看措辞或语言；同一家公司的两件不同的事不算同一件。
 primary：报道来源就是当事公司/机构本身（官方博客、新闻稿、论文作者、当事人自己发的帖子），为 true。
@@ -971,4 +972,12 @@ news（新闻价值）：影响面大、头部公司或重要机构、普通人�
 verify（可核实）：有官方公告、原始文件、多家主流媒体报道的高；只有单一匿名信源、传闻、自媒体转述的低。
 fit（本账号预期表现）：有「账号历史表现」时，按这个账号上播放多和播放少的作品是哪类题材、哪类说法，判断这个选题在本账号上可能的表现（像播放多的那些就高）；没有时给 5。
 form：有画面感、能讲成故事的单条大新闻选「新闻」；信息密、适合配图解读的选「图文」；小新闻选「日报」。
-done：和「最近已发布」里某条讲的是同一件事时为 true。`
+done：和「最近已发布」里某条讲的是同一件事时为 true。
+title：平实说清谁做了什么，不用震惊、突发、重磅、炸裂、杀疯了、吊打、碾压这类标题党，也不用最强、第一、全球首个、唯一这类极限词；当事方自称的要写成「称」「号称」。
+risk（国内平台风险）：作品要发到抖音、小红书、公众号、头条等国内平台，碰到下面的情况时写明要注意什么，没有就是空字符串；有 risk 的 fit 酌情降低：
+- 境外 AI 怎么访问（翻墙、VPN、镜像站、API 中转、共享账号、代充）：只能报道事件本身（如平台封禁中转、OpenAI 封号），不能写成教程或推荐；纯教程、推荐类的报道 relevant=false。
+- 时政和地缘（领导人、中美对抗、出口管制、制裁、台湾、香港）：只陈述事实、不加立场，台湾写「中国台湾地区」，领导人不进标题。
+- 只有单一匿名信源、传闻，或国内企业的负面（裁员、倒闭、被调查）：要写明是传闻、写清来源。
+- 股票投资：只讲财报数据，不给投资建议。
+- 医疗：不承诺疗效。
+- 用 AI 生成真人（尤其公众人物）的形象或声音会被当成深度伪造。`

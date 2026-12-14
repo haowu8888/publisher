@@ -303,7 +303,9 @@ function item(t: TopicView) {
       <p class="sum">${esc(t.summary)}</p>
       <div class="meta"><span>${esc(when(t.firstAt))}</span>${statusWhen}<span>${outlets.length} 家来源${regions.length ? `（${esc(regions.slice(0, 4).join("、"))}）` : ""}</span><span class="pill">建议${esc(t.form)}</span>${
         t.reports.some((x) => x.primary) ? `<span class="pill ok">官方来源</span>` : ""
-      }${t.doneBefore ? `<span class="pill warn">可能做过</span>` : ""}<button class="link r-exp" data-rexp="${t.id}">${exp ? "收起" : "详情"}</button></div>
+      }${t.doneBefore ? `<span class="pill warn">可能做过</span>` : ""}${
+        t.risk ? `<span class="pill warn r-risk" title="${esc(t.risk)}">平台风险</span>` : ""
+      }<button class="link r-exp" data-rexp="${t.id}">${exp ? "收起" : "详情"}</button></div>
       ${t.why ? `<div class="why"><span class="score-dims">${esc(parts)}</span> · ${esc(t.why)}</div>` : `<div class="why"><span class="score-dims">${esc(parts)}</span></div>`}
       <details><summary>原始报道（${t.reports.length}）</summary><ul class="reports">${t.reports
         .map((x) => `<li><a href="#" data-rlink="${esc(x.url)}">${esc(x.source)}${x.primary ? "（官方）" : ""}：${esc(x.title)}</a></li>`)

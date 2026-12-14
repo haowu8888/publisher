@@ -19,6 +19,7 @@ import (
 	"publisher/internal/browser"
 	"publisher/internal/platforms"
 	"publisher/internal/store"
+	"publisher/internal/wording"
 )
 
 const taskTimeout = time.Hour
@@ -87,10 +88,8 @@ func (q *Queue) Add(materialID string, platformIDs []string, mode store.Mode) ([
 		if !p.Takes(m.Kind) {
 			return nil, fmt.Errorf("%s 不接受这类素材", p.Name)
 		}
-		if p.Check != nil {
-			if err := p.Check(m, mode); err != nil {
-				return nil, err
-			}
+		if err := p.Allow(m, mode); err != nil {
+			return nil, err
 		}
 	}
 	var tasks []store.Task
@@ -238,6 +237,11 @@ func (q *Queue) run(t store.Task) (keep bool) {
 	if errors.Is(err, platforms.ErrNotLoggedIn) {
 		q.onLoggedOut(t.Platform)
 	}
+	// Words a platform may hold back, to look at once it is out.
+	var note string
+	if m, err := q.store.Material(t.MaterialID); err == nil {
+		note = wording.Note(wording.On(wording.Check(platforms.Wording(m)), t.Platform))
+	}
 	var handOver *platforms.HandOver
 	handed := errors.As(err, &handOver)
 	shot := err != nil && !handed && !errors.Is(err, context.Canceled) && q.screenshot(t.ID)
@@ -256,9 +260,9 @@ func (q *Queue) run(t store.Task) (keep bool) {
 		case err != nil:
 			t.Status, t.Error = store.StatusFailed, err.Error()
 		case t.Mode == store.ModeReview:
-			t.Status = store.StatusReview
+			t.Status, t.Step = store.StatusReview, t.Step+note
 		default:
-			t.Status = store.StatusSuccess
+			t.Status, t.Step = store.StatusSuccess, t.Step+note
 		}
 		failed := t.Status == store.StatusFailed
 		t.Shot = failed && shot
@@ -337,10 +341,8 @@ func (q *Queue) publish(ctx context.Context, t store.Task) error {
 			return fmt.Errorf("素材文件不存在：%s，请在素材里重新选择", f)
 		}
 	}
-	if p.Check != nil {
-		if err := p.Check(m, t.Mode); err != nil {
-			return err
-		}
+	if err := p.Allow(m, t.Mode); err != nil {
+		return err
 	}
 	if p.Cookie != "" {
 		if ok, err := p.CheckLogin(ctx, q.browser); err != nil {

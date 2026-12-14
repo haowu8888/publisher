@@ -4,7 +4,7 @@
 // each view re-renders from it; Go pushes task and account changes as events.
 import { onFileDrop } from "mygo-runtime";
 import { Accounts, Data, Library, Publisher, Scheduler, Settings, Updates, events } from "./mygo";
-import type { AccountInfo, FolderInfo, Material, PendingMaterial, ScheduleInfo, SettingsInfo, StatsInfo, SyncInfo, Task, UpdateState, Work } from "./mygo";
+import type { AccountInfo, FolderInfo, Hit, Material, PendingMaterial, ScheduleInfo, SettingsInfo, StatsInfo, SyncInfo, Task, UpdateState, Work } from "./mygo";
 import { initRadar, loadRadar, loadReports, radarClick, radarInput, reportsPage, takeRadar, topicsPage, updateRadarStatus } from "./radar";
 import { count, days, drawBars, signed, spark } from "./chart";
 import { initLicense, licenseAction, licenseRow } from "./license";
@@ -392,6 +392,7 @@ function renderEditor(m: Material) {
       <input type="text" id="f-tags" value="${esc((m.tags ?? []).join("，"))}" placeholder="用逗号分隔，如：AI，教程，效率" />
       ${isVideo ? `<small class="muted">快手只取前 4 个、抖音前 5 个，B站和小红书最多 10 个</small>` : ""}
     </div>
+    <div class="field" id="word-hits" hidden></div>
     ${
       isVideo
         ? `<div class="field"><label>创作声明</label>
@@ -453,9 +454,12 @@ function renderEditor(m: Material) {
     <div id="mat-tasks">${materialTasks(m)}</div>`;
 
   showLimits(m);
+  checkWords();
   // Assigned rather than added: the editor element outlives each render.
   el.oninput = el.onchange = (e) => {
-    if (["f-title", "f-desc", "f-body", "f-tags", "f-weixin"].includes((e.target as HTMLElement).id)) showLimits(m);
+    const id = (e.target as HTMLElement).id;
+    if (["f-title", "f-desc", "f-body", "f-tags", "f-weixin"].includes(id)) showLimits(m);
+    if (["f-title", "f-desc", "f-body", "f-tags"].includes(id)) checkWords();
   };
   el.querySelectorAll<HTMLInputElement>(".plat input").forEach((cb) =>
     cb.addEventListener("change", () => {
@@ -557,6 +561,35 @@ function showLimits(m: Material) {
       texted.filter((t) => t.len > t.l.text).map((t) => [t.name, t.len, t.l.text]),
       m.kind === "video" ? "" : "按纯文本约 ",
     ) + (tags.length && texted.some((t) => t.l.tags) ? "（话题也占字数）" : "");
+}
+
+let wordsTimer = 0;
+
+// checkWords looks for words platforms forbid or hold back in what is
+// being edited, a moment after typing stops.
+function checkWords() {
+  clearTimeout(wordsTimer);
+  wordsTimer = window.setTimeout(async () => {
+    const box = document.querySelector<HTMLElement>("#word-hits");
+    const text = document.querySelector<HTMLTextAreaElement>("#f-desc, #f-body");
+    if (!box || !text) return;
+    const title = $<HTMLInputElement>("#f-title").value.trim();
+    const tags = $<HTMLInputElement>("#f-tags").value.split(/[,，、\s]+/).filter(Boolean);
+    const hits = (await Library.checkWords(title, text.value, tags)) ?? [];
+    box.hidden = hits.length === 0;
+    box.innerHTML = `<label>用词检查</label><div class="words">${wordHits(hits)}</div>
+      <small class="muted">红色是平台违禁的说法，全自动不会发；黄色可能被限流。鼠标移上去看怎么改</small>`;
+  }, 400);
+}
+
+// wordHits lists the words found, each with how to put it instead.
+function wordHits(hits: Hit[]) {
+  return hits
+    .map((h) => {
+      const only = h.platforms?.length ? `（只影响${h.platforms.map(platformName).join("、")}）` : "";
+      return `<span class="pill ${h.block ? "bad" : "warn"}" title="${esc(h.fix + only)}">${esc(h.field)}「${esc(h.word)}」${esc(h.kind)}</span>`;
+    })
+    .join("");
 }
 
 function materialTasks(m: Material) {
@@ -984,6 +1017,10 @@ function pendingItem(p: PendingMaterial, list: PendingMaterial[], i: number, per
     p.file && `<span title="${esc(p.file)}">${esc(p.file)}</span>`,
     p.images && `${p.images} 张图`,
     `<span title="${esc(p.platforms.map(platformName).join("、"))}">${p.platforms.length} 个平台</span>`,
+    p.words?.length &&
+      `<span class="pill ${p.words.some((w) => w.block) ? "bad" : "warn"}" title="${esc(
+        p.words.map((w) => `${w.field}「${w.word}」${w.kind}：${w.fix}`).join("\n"),
+      )}">${p.words.some((w) => w.block) ? "有违禁词，全自动不发" : `用词提示 ${p.words.length}`}</span>`,
   ].filter(Boolean);
   return `<li class="pend ${first && i > 0 ? "run" : ""}" draggable="true" data-drag="${p.id}">
     <span class="grip" title="拖动调整顺序">⋮⋮</span>
