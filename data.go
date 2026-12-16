@@ -193,6 +193,30 @@ func (d *Data) performance() []radar.Perf {
 	return out
 }
 
+// works lists the published works (each group of platforms' works as one)
+// with their views seven days after they came out, for the radar to sum
+// up how each tag's works played. A group counts its platforms that have
+// views at 7 days (stats.Marks); one with none has no 7-day views.
+func (d *Data) works() []radar.WorkPerf {
+	data := d.stats.Data()
+	var out []radar.WorkPerf
+	for _, g := range groupWorks(stats.Sorted(data.Works), d.store.Materials()) {
+		out = append(out, workPerf(g))
+	}
+	return out
+}
+
+func workPerf(g WorkGroup) radar.WorkPerf {
+	p := radar.WorkPerf{Title: g.Title, Video: g.Kind == string(store.KindVideo), PublishedAt: g.PublishedAt}
+	for _, w := range g.Works {
+		if m, ok := w.Marks["7d"]; ok {
+			p.Views7d += m.Views
+			p.Has7d = true
+		}
+	}
+	return p
+}
+
 // made lists what was made lately, for the radar to leave out topics
 // already done: the materials imported in the last week, published or
 // not, and the works published in the last five days.

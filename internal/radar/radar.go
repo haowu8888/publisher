@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,6 +51,13 @@ type Radar struct {
 	perf  func() []Perf
 	// ask, for tests, stands in for the settings' model.
 	ask Asker
+
+	// Works, when set, lists the account's published works with their
+	// views at seven days, for how each tag's works played (TagStats).
+	Works func() []WorkPerf
+	// tags are the last TagStats, made by RefreshTags outside the store's
+	// lock so the topics' views can read them under it.
+	tags atomic.Pointer[TagStats]
 
 	// OnProgress, when set, hears of each step of a run.
 	OnProgress func()
@@ -337,16 +345,20 @@ func (r *Radar) score(ctx context.Context, now time.Time, ask Asker) error {
 	// A batch the model answers badly (broken JSON, a timeout) is tried once
 	// more, then left for the next run; the others go on.
 	var failures []string
+	// The first batch also tags up to tagFill topics that have no tag yet
+	// (those from before tags), so they catch up without calls of their own.
+	fill := true
 	for i := 0; i < len(todo); i += batch {
 		if ctx.Err() != nil {
 			break
 		}
 		r.step("模型打分 %d/%d 批", i/batch+1, (len(todo)+batch-1)/batch)
 		b := todo[i:min(i+batch, len(todo))]
-		err := r.scoreBatch(ctx, b, names, now, ask)
+		err := r.scoreBatch(ctx, b, names, now, ask, fill)
 		if err != nil && ctx.Err() == nil {
-			err = r.scoreBatch(ctx, b, names, now, ask)
+			err = r.scoreBatch(ctx, b, names, now, ask, fill)
 		}
+		fill = false
 		if err != nil {
 			failures = append(failures, cut(err.Error(), 120))
 		}
@@ -374,11 +386,37 @@ type answer struct {
 		Done    bool     `json:"done"`
 		Why     string   `json:"why"`
 		Risk    string   `json:"risk"`
+		Tag     string   `json:"tag"`
 	} `json:"new"`
 }
 
-func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]string, now time.Time, ask Asker) error {
+// tagFill is how many untagged topics one run asks the model to tag.
+const tagFill = 20
+
+func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]string, now time.Time, ask Asker, fill bool) error {
 	r.st.mu.Lock()
+	type untagged struct {
+		ID    int    `json:"id"`
+		Title string `json:"标题"`
+	}
+	var toTag []untagged
+	if fill {
+		for _, t := range r.st.s.Topics {
+			if t.Tag == "" && t.Status != "dismissed" {
+				toTag = append(toTag, untagged{t.ID, t.Title})
+			}
+		}
+		// Topics made into works first: their tags are what the stats
+		// by tag go by. Then the newest.
+		made := func(id int) bool { t := r.st.s.Topics[id]; return len(t.Made) > 0 }
+		sort.Slice(toTag, func(i, j int) bool {
+			if mi, mj := made(toTag[i].ID), made(toTag[j].ID); mi != mj {
+				return mi
+			}
+			return toTag[i].ID > toTag[j].ID
+		})
+		toTag = toTag[:min(len(toTag), tagFill)]
+	}
 	type openTopic struct {
 		ID    int    `json:"id"`
 		Title string `json:"标题"`
@@ -409,6 +447,12 @@ func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]st
 	if history != nil {
 		input["账号历史表现"] = history
 	}
+	if table := r.tagTable(); table != nil {
+		input["各类选题表现"] = table
+	}
+	if len(toTag) > 0 {
+		input["待补标签"] = toTag
+	}
 	stories := make([]story, len(b))
 	for i, p := range b {
 		name := names[p.it.Source]
@@ -421,6 +465,8 @@ func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]st
 	data, _ := json.Marshal(input)
 	var reply struct {
 		Items []answer `json:"items"`
+		// Tags are the tags of the topics 待补标签 listed, by id.
+		Tags map[string]string `json:"tags"`
 	}
 	if err := ask(ctx, prompt, string(data), &reply); err != nil {
 		return err
@@ -470,7 +516,7 @@ func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]st
 			t := &Topic{
 				ID: r.st.s.NextID, Title: cut(n.Title, 80), Summary: cut(n.Summary, 400), Form: n.Form,
 				News: clamp(n.News), Verify: clamp(n.Verify), Why: cut(n.Why, 200), Risk: cut(strings.TrimSpace(n.Risk), 200), DoneBefore: n.Done,
-				FirstAt: it.PublishedAt, CreatedAt: now, Status: "open",
+				FirstAt: it.PublishedAt, CreatedAt: now, Status: "open", Tag: cleanTag(n.Tag),
 			}
 			if !slices.Contains(Forms, t.Form) {
 				t.Form = "图文"
@@ -491,6 +537,14 @@ func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]st
 		it.State, it.TopicID, it.Primary = "scored", topic, it.Primary || a.Primary
 		if t := r.st.s.Topics[topic]; t != nil && it.PublishedAt.Before(t.FirstAt) {
 			t.FirstAt = it.PublishedAt
+		}
+	}
+	for _, u := range toTag {
+		if t := r.st.s.Topics[u.ID]; t != nil && t.Tag == "" {
+			if tag := cleanTag(reply.Tags[strconv.Itoa(u.ID)]); tag != "" {
+				t.Tag = tag
+				r.retagMade(t)
+			}
 		}
 	}
 	return r.st.save(time.Now())
@@ -542,6 +596,10 @@ type TopicView struct {
 	Topic
 	Score   int          `json:"score"`
 	Reports []ReportView `json:"reports"`
+	// Peer is how the account's works of the topic's tag played, and
+	// DataPoints what that added to Score (the data weight).
+	Peer       *TagStat `json:"peer,omitempty"`
+	DataPoints int      `json:"dataPoints,omitempty"`
 }
 
 // view makes ids' topics views. Call with mu held.
@@ -563,6 +621,7 @@ func (r *Radar) view(ids []int, now time.Time) []TopicView {
 		byTopic[it.TopicID] = append(byTopic[it.TopicID], ReportView{name, s.Region, it.Title, link, it.PublishedAt, it.Primary})
 	}
 	w := r.st.s.Settings.Weights
+	ts := r.tags.Load()
 	out := []TopicView{}
 	for _, id := range ids {
 		t := r.st.s.Topics[id]
@@ -578,7 +637,16 @@ func (r *Radar) view(ids []int, now time.Time) []TopicView {
 		if !slices.Contains(Forms, v.Form) {
 			v.Form = "图文"
 		}
-		out = append(out, TopicView{v, Score(v, reps, now, w), reps})
+		tv := TopicView{Topic: v, Score: Score(v, reps, now, w), Reports: reps}
+		if peer := ts.Of(v.Tag); peer != nil {
+			p := *peer
+			tv.Peer = &p
+			if adj := int(math.Round(dataPoints(peer, w.DataWeight()))); adj != 0 {
+				tv.DataPoints = adj
+				tv.Score = max(0, min(100, tv.Score+adj))
+			}
+		}
+		out = append(out, tv)
 	}
 	return out
 }
@@ -809,8 +877,10 @@ func (r *Radar) RecheckDone(ctx context.Context, now time.Time) error {
 }
 
 // Mark sets a topic's status for a form (see Topic.mark): picked to make
-// in that form, done, open (taken back), or dismissed.
-func (r *Radar) Mark(id int, status, pick string, now time.Time) (TopicView, error) {
+// in that form, done, open (taken back), or dismissed. A title, with
+// done, is what was made (C2): it is kept by form and as a made work, to
+// find the work among the published ones.
+func (r *Radar) Mark(id int, status, pick, title string, now time.Time) (TopicView, error) {
 	if !slices.Contains([]string{"open", "picked", "done", "dismissed"}, status) {
 		return TopicView{}, errors.New("未知的状态")
 	}
@@ -823,8 +893,26 @@ func (r *Radar) Mark(id int, status, pick string, now time.Time) (TopicView, err
 	if t == nil {
 		return TopicView{}, ErrNoTopic
 	}
+	forms := []string{pick}
+	if pick == "" {
+		forms = slices.Clone(t.Picks)
+	}
 	t.mark(status, pick)
 	t.StatusAt = now
+	if title = strings.TrimSpace(title); title != "" && status == "done" {
+		title = cut(title, 120)
+		if len(forms) == 0 {
+			forms = []string{""}
+		}
+		for _, f := range forms {
+			if t.Titles == nil {
+				t.Titles = map[string]string{}
+			}
+			t.Titles[f] = title
+			r.st.s.Made = slices.DeleteFunc(r.st.s.Made, func(m MadeWork) bool { return m.TopicID == id && m.Form == f })
+			r.st.s.Made = append(r.st.s.Made, MadeWork{TopicID: id, Form: f, Title: title, Tag: t.Tag, At: now})
+		}
+	}
 	if err := r.st.save(now); err != nil {
 		return TopicView{}, err
 	}
@@ -956,15 +1044,16 @@ const recheckPrompt = `你帮一个中文 AI 自媒体排除已经做过的选�
 // ScoringPrompt is the built-in prompt the stories are scored with.
 const ScoringPrompt = `你是一个中文 AI 科技自媒体的选题编辑。账号做三类内容：图文（3:4 卡片文章）、新闻短视频（一条新闻 40–55 秒）、AI 新闻日报（几条短新闻合成一期）。受众是对 AI 感兴趣的普通中文用户。
 
-输入是 JSON：「已有选题」是最近三天已经建好的选题（id + 中文标题），「最近已发布」是账号最近发过的作品标题，「账号历史表现」（可能没有）是账号近一个月作品在各平台合计的播放/阅读，「新报道」是刚抓到的报道（i 是序号）。
+输入是 JSON：「已有选题」是最近三天已经建好的选题（id + 中文标题），「最近已发布」是账号最近发过的作品标题，「账号历史表现」（可能没有）是账号近一个月作品在各平台合计的播放/阅读，「各类选题表现」（可能没有）是账号按选题分类统计的作品数和发布后 7 天播放的中位数、和整体中位数的比值，「待补标签」（可能没有）是还没有分类的旧选题（id + 标题），「新报道」是刚抓到的报道（i 是序号）。
 
 对每条新报道判断，输出 JSON（只输出 JSON）：
-{"items": [ ... 每条报道一项 ... ]}
+{"items": [ ... 每条报道一项 ... ], "tags": {"<待补标签的 id>": "分类", ...}}
+没有「待补标签」时 tags 给 {}。
 每项必须有 "i" 和 "relevant"：
 - relevant=false：和 AI 无关、纯广告/招聘/活动通知、或对中文受众没有意义。
 - 和「已有选题」是同一件事：{"i":0,"relevant":true,"primary":false,"topic":<已有选题 id>}
 - 和本批里更早一条新报道是同一件事：{"i":3,"relevant":true,"primary":false,"same_as":<那条的 i>}
-- 新的一件事：{"i":1,"relevant":true,"primary":<true/false>,"new":{"title":"中文选题标题，15–30 字，像一条新闻标题，说清谁做了什么","summary":"中文摘要 2–3 句，只写报道里有的事实，带关键数字和日期","form":"图文|新闻|日报","news":0-10,"verify":0-10,"fit":0-10,"done":<true/false>,"why":"一句话：为什么值得做或不值得做","risk":"国内平台风险，一句话；没有就空字符串"}}
+- 新的一件事：{"i":1,"relevant":true,"primary":<true/false>,"new":{"title":"中文选题标题，15–30 字，像一条新闻标题，说清谁做了什么","summary":"中文摘要 2–3 句，只写报道里有的事实，带关键数字和日期","form":"图文|新闻|日报","news":0-10,"verify":0-10,"fit":0-10,"done":<true/false>,"why":"一句话：为什么值得做或不值得做","risk":"国内平台风险，一句话；没有就空字符串","tag":"分类"}}
 
 判断「同一件事」看事件本身（同一个发布、同一笔交易、同一个判决），不看措辞或语言；同一家公司的两件不同的事不算同一件。
 primary：报道来源就是当事公司/机构本身（官方博客、新闻稿、论文作者、当事人自己发的帖子），为 true。
@@ -973,6 +1062,8 @@ verify（可核实）：有官方公告、原始文件、多家主流媒体报�
 fit（本账号预期表现）：有「账号历史表现」时，按这个账号上播放多和播放少的作品是哪类题材、哪类说法，判断这个选题在本账号上可能的表现（像播放多的那些就高）；没有时给 5。
 form：有画面感、能讲成故事的单条大新闻选「新闻」；信息密、适合配图解读的选「图文」；小新闻选「日报」。
 done：和「最近已发布」里某条讲的是同一件事时为 true。
+tag（分类，只能是这几个之一）：模型发布、产品功能、公司商业、资本融资、政策监管、芯片算力、机器人、研究论文、安全伦理、开源、应用案例、其他。按事件的主体选最贴切的一个：新模型或模型新版本是模型发布；已有产品加功能、改价格是产品功能；合作、收购、财报、人事、诉讼是公司商业；融资、上市、估值是资本融资；法规、监管、政府表态是政策监管；芯片、算力、数据中心是芯片算力；论文和评测是研究论文；开源发布是开源；AI 在具体行业落地是应用案例。「待补标签」里的旧选题也按同样标准在 tags 里给分类。
+fit 还可以参考「各类选题表现」：这一类作品在本账号上 7 天播放明显高于整体（比值大于 1）的酌情调高，明显低于的酌情调低；作品数少的类别参考价值低。
 title：平实说清谁做了什么，不用震惊、突发、重磅、炸裂、杀疯了、吊打、碾压这类标题党，也不用最强、第一、全球首个、唯一这类极限词；当事方自称的要写成「称」「号称」。
 risk（国内平台风险）：作品要发到抖音、小红书、公众号、头条等国内平台，碰到下面的情况时写明要注意什么，没有就是空字符串；有 risk 的 fit 酌情降低：
 - 境外 AI 怎么访问（翻墙、VPN、镜像站、API 中转、共享账号、代充）：只能报道事件本身（如平台封禁中转、OpenAI 封号），不能写成教程或推荐；纯教程、推荐类的报道 relevant=false。

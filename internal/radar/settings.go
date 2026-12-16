@@ -28,6 +28,21 @@ type Weights struct {
 	Fit    float64 `json:"fit"`
 	Fresh  float64 `json:"fresh"`
 	Outlet float64 `json:"outlet"`
+	// Data is the most points a topic gains or loses as the account's
+	// works of its tag played above or below all works (nil: the default,
+	// dataDefault); a tag with too few works gets none.
+	Data *float64 `json:"data"`
+}
+
+// dataDefault is the data weight's default: enough to sort close calls.
+const dataDefault = 8
+
+// DataWeight is w's data weight.
+func (w Weights) DataWeight() float64 {
+	if w.Data == nil {
+		return dataDefault
+	}
+	return *w.Data
 }
 
 // Settings are what the user can change.
@@ -58,8 +73,12 @@ func (s Settings) Defaults() Settings {
 	if s.Use == nil {
 		s.Use = map[string]string{}
 	}
-	if s.Weights == (Weights{}) {
-		s.Weights = Weights{News: 30, Verify: 25, Fit: 25, Fresh: 20, Outlet: 3}
+	if s.Weights.News+s.Weights.Verify+s.Weights.Fit+s.Weights.Fresh+s.Weights.Outlet == 0 {
+		s.Weights = Weights{News: 30, Verify: 25, Fit: 25, Fresh: 20, Outlet: 3, Data: s.Weights.Data}
+	}
+	if s.Weights.Data == nil {
+		d := float64(dataDefault)
+		s.Weights.Data = &d
 	}
 	if s.Prompts == nil {
 		s.Prompts = map[string]string{}
@@ -178,6 +197,9 @@ func Merge(old, in Settings) (Settings, error) {
 		if v < 0 || v > 100 {
 			return old, errors.New("权重要在 0 到 100 之间")
 		}
+	}
+	if d := w.DataWeight(); d < 0 || d > 30 {
+		return old, errors.New("「数据」权重要在 0 到 30 之间")
 	}
 	if w.News+w.Verify+w.Fresh <= 0 {
 		return old, errors.New("新闻价值、可核实、时效的权重不能都是 0")

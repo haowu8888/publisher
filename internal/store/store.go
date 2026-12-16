@@ -175,6 +175,34 @@ type Settings struct {
 	Import Import `json:"import"`
 	// UI is the look: colors, style, background.
 	UI UI `json:"ui"`
+	// Promo is the line added to what goes out, leading readers to the
+	// author's products (引流).
+	Promo Promo `json:"promo"`
+}
+
+// Promo is the line added at the end of a video's description and an
+// article's body as they go out, pointing readers to the Haowu pass with
+// a code (口令) per platform, so the pass can tell where its users came
+// from. Zero values are the defaults (package promo).
+type Promo struct {
+	// On turns the line on; it is off by default.
+	On bool `json:"on,omitempty"`
+	// Video and Article are the lines for each kind, taken in turn; "{口令}"
+	// in them is the platform's code. Empty keeps the built-in ones.
+	Video   []string `json:"video,omitempty"`
+	Article []string `json:"article,omitempty"`
+	// Platforms switch the line on or off by platform id; one left out
+	// takes its default (on, but YouTube off).
+	Platforms map[string]bool `json:"platforms,omitempty"`
+	// Codes are the platforms' codes by platform id; one left out is the
+	// default (XHS for Xiaohongshu and so on).
+	Codes map[string]string `json:"codes,omitempty"`
+	// PassURL is the pass's address, empty for https://pass.haowu.fun;
+	// PassToken its ops token (运维令牌), which the page never gets back:
+	// HasToken tells it one is set.
+	PassURL   string `json:"passUrl,omitempty"`
+	PassToken string `json:"passToken,omitempty"`
+	HasToken  bool   `json:"hasToken,omitempty"`
 }
 
 // Radar is the old 创作雷达 site the stats were pushed to.
@@ -281,6 +309,8 @@ type data struct {
 	// Imported are the files ever added as materials, by fileKey, so a
 	// material deleted after publishing does not come back on syncing.
 	Imported []string `json:"imported,omitempty"`
+	// PromoTurn counts the publishes the promo lines take turns by.
+	PromoTurn int `json:"promoTurn,omitempty"`
 }
 
 // ErrNotFound is returned for an unknown id.
@@ -740,6 +770,17 @@ func (s *Store) Settings() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.d.Settings
+}
+
+// NextPromoTurn counts a publish and returns its turn, which picks the
+// promo line it takes.
+func (s *Store) NextPromoTurn() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.d.PromoTurn
+	s.d.PromoTurn++
+	s.save()
+	return t
 }
 
 // SetSettings replaces the app's preferences.

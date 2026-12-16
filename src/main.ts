@@ -8,6 +8,7 @@ import type { AccountInfo, FolderInfo, Hit, Material, PendingMaterial, ScheduleI
 import { initRadar, loadRadar, loadReports, radarClick, radarInput, reportsPage, takeRadar, topicsPage, updateRadarStatus } from "./radar";
 import { count, days, drawBars, signed, spark } from "./chart";
 import { initLicense, licenseAction, licenseRow } from "./license";
+import { initPromo, promoChange, promoClick, promoSection } from "./promo";
 
 type View = "library" | "accounts" | "tasks" | "schedule" | "topics" | "data" | "reports" | "settings";
 
@@ -1564,6 +1565,7 @@ function renderSettings() {
           <span class="label"><strong>小红书引用笔记</strong><small>填自己一篇笔记的标题，每篇笔记发布时都「引用」它；找不到时照常发布，任务步骤里会注明</small></span>
           <input type="text" class="setting-text" data-setting="quote" value="${esc(st.quote ?? "")}" placeholder="不引用" /></label>
       </div>
+      ${promoSection(info)}
       <div class="section">
         <div class="row"><h3>导入规则</h3><span class="spacer"></span><button class="ghost" data-act="reset-import">恢复默认</button></div>
         <div class="muted"><small>导入视频、文章和同步文件夹时按这些规则自动填写素材；只影响之后导入的，已导入的素材不会重新解析。留空的框用灰字的默认值。</small></div>
@@ -1709,6 +1711,7 @@ const saveUI = (change: Partial<NonNullable<SettingsInfo["settings"]["ui"]>>) =>
 
 view.addEventListener("change", (e) => {
   const cb = e.target as HTMLInputElement;
+  if (state.view === "settings" && state.settings && promoChange(cb, state.settings)) return;
   const key = cb.dataset.ui;
   if (key) return void saveUI({ [key]: key === "accent" ? cb.value : Number(cb.value) });
   const platform = cb.dataset.collection;
@@ -1748,6 +1751,7 @@ view.addEventListener("click", async (e) => {
   const d = target.dataset;
   if ((state.view === "topics" || state.view === "reports") && (await radarClick(target))) return;
   if (d.act?.startsWith("license-") && (await licenseAction(d.act, view))) return;
+  if (state.view === "settings" && (await promoClick(target))) return;
 
   // Most buttons of the library draw it again, and with it the editor.
   // Those that keep it, or save it themselves, are left to.
@@ -2070,3 +2074,4 @@ applyLook(state.settings);
 setView("library");
 
 initRadar({ toast, render, ask });
+initPromo({ toast, render, save: saveSettings });

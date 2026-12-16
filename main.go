@@ -47,6 +47,9 @@ func main() {
 	// the queue, schedule and sync folders refuse to work.
 	lic := newLicense(filepath.Join(dir, "license.json"))
 	q.Gate(lic.allowed)
+	// Each material goes out with the promo line (设置 → 引流), when on.
+	q.Promo(promoLine(s))
+	mygo.Bind(&Promo{store: s})
 	mygo.Bind(lic)
 	go lic.watch()
 

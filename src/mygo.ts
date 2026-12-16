@@ -193,6 +193,54 @@ export interface PlatformWeek {
   followersSince?: string;
 }
 
+export interface Promo {
+  on?: boolean;
+  video?: string[];
+  article?: string[];
+  platforms?: Record<string, boolean>;
+  codes?: Record<string, string>;
+  passUrl?: string;
+  passToken?: string;
+  hasToken?: boolean;
+}
+
+/** PromoCode is a platform's code and how the pass knows it. */
+export interface PromoCode {
+  platform: string;
+  name: string;
+  code: string;
+  channel: string;
+  /**
+   * Found is whether the pass has the code; Uses how often it was
+   * redeemed, Active whether it still can be; Error why making it
+   * failed.
+   */
+  found: boolean;
+  uses: number;
+  active: boolean;
+  error?: string;
+}
+
+/**
+ * PromoDefaults are what the 引流 section starts from: the built-in lines
+ * and each platform's channel and default code.
+ */
+export interface PromoDefaults {
+  video: string[];
+  article: string[];
+  off: string[];
+  passUrl: string;
+  platforms: PromoPlatform[];
+}
+
+/** PromoPlatform is a platform's channel and default code. */
+export interface PromoPlatform {
+  id: string;
+  name: string;
+  channel: string;
+  code: string;
+}
+
 export interface Radar {
   url?: string;
   token?: string;
@@ -219,6 +267,7 @@ export interface RadarInfo {
   started?: string;
   detail?: string[];
   scoring: boolean;
+  tags: TagStats | null;
   settings: Settings;
   builtIn: RadarBuiltIn;
   /** Browser is whether agent-browser-cli was found, for sources read through Chrome (e.g. Linux.do). */
@@ -299,6 +348,8 @@ export interface SettingsInfo {
   version: string;
   /** BackgroundURL is where the page loads the background image from. */
   backgroundURL?: string;
+  /** PromoDefaults are the 引流 section's built-in lines and codes. */
+  promoDefaults: PromoDefaults;
 }
 
 export interface Source {
@@ -368,6 +419,7 @@ export interface StoreSettings {
   radar: Radar;
   import: Import;
   ui: UI;
+  promo: Promo;
 }
 
 /** SyncInfo tells how the login sync extension reaches the app. */
@@ -395,6 +447,22 @@ export interface SyncResult {
   platforms: SyncPlatform[];
 }
 
+export interface TagStat {
+  tag: string;
+  works: number;
+  medianViews7d: number;
+  ratio: number;
+  enough: boolean;
+}
+
+export interface TagStats {
+  tags: TagStat[];
+  works: number;
+  medianViews7d: number;
+  tagged: number;
+  at: string;
+}
+
 export interface Task {
   id: string;
   materialId: string;
@@ -420,6 +488,7 @@ export interface TopicView {
   fit: number | null;
   why?: string;
   risk?: string;
+  tag?: string;
   doneBefore?: boolean;
   firstAt: string;
   createdAt: string;
@@ -428,8 +497,11 @@ export interface TopicView {
   made?: string[];
   pick?: string;
   statusAt?: string;
+  titles?: Record<string, string>;
   score: number;
   reports: ReportView[];
+  peer?: TagStat;
+  dataPoints?: number;
 }
 
 export interface UI {
@@ -490,6 +562,7 @@ export interface Weights {
   fit: number;
   fresh: number;
   outlet: number;
+  data: number | null;
 }
 
 export interface Work {
@@ -531,6 +604,30 @@ export interface WorkGroup {
 }
 
 // ---- Services ----
+
+/**
+ * Promo is the settings page's 引流 section beyond what Settings saves:
+ * making the platforms' codes at the pass and reading how often each was
+ * used. The line itself goes in as tasks run (promoLine).
+ */
+export const Promo = {
+  /** ClearToken forgets the pass's ops token. */
+  clearToken(): Promise<void> {
+    return call("Promo.ClearToken");
+  },
+  /** Codes reads how often each platform's code was used at the pass. */
+  codes(): Promise<PromoCode[]> {
+    return call("Promo.Codes");
+  },
+  /**
+   * CreateCodes makes the codes of the platforms that carry the line at
+   * the pass (an existing code is left as it is, so this can be pressed
+   * again), then reads how often each was used.
+   */
+  createCodes(): Promise<PromoCode[]> {
+    return call("Promo.CreateCodes");
+  },
+} as const;
 
 /**
  * License is the 授权 service: the app may be used with a license or

@@ -19,6 +19,7 @@ import (
 	"publisher/internal/browser"
 	"publisher/internal/cookiesync"
 	"publisher/internal/platforms"
+	"publisher/internal/promo"
 	"publisher/internal/queue"
 	"publisher/internal/schedule"
 	"publisher/internal/store"
@@ -970,16 +971,21 @@ type SettingsInfo struct {
 	Version     string `json:"version"`
 	// BackgroundURL is where the page loads the background image from.
 	BackgroundURL string `json:"backgroundURL,omitempty"`
+	// PromoDefaults are the 引流 section's built-in lines and codes.
+	PromoDefaults PromoDefaults `json:"promoDefaults"`
 }
 
 // Get returns the settings.
 func (x *Settings) Get() SettingsInfo {
 	st := x.store.Settings()
+	// The pass's ops token stays here; the page learns only that it is set.
+	st.Promo = promo.Public(st.Promo)
 	info := SettingsInfo{
-		Settings:    st,
-		OpenAtLogin: mygo.App.OpenAtLogin(),
-		DataDir:     x.dataDir,
-		Version:     mygo.App.Version(),
+		Settings:      st,
+		OpenAtLogin:   mygo.App.OpenAtLogin(),
+		DataDir:       x.dataDir,
+		Version:       mygo.App.Version(),
+		PromoDefaults: promoDefaults(),
 	}
 	if st.UI.Background != "" {
 		// The bg scheme (main), which WebView2 serves as
@@ -1013,6 +1019,9 @@ func (x *Settings) Save(st store.Settings, openAtLogin bool) (SettingsInfo, erro
 		return SettingsInfo{}, err
 	}
 	if st.Import, err = cleanImport(st.Import); err != nil {
+		return SettingsInfo{}, err
+	}
+	if st.Promo, err = promo.Clean(st.Promo, x.store.Settings().Promo); err != nil {
 		return SettingsInfo{}, err
 	}
 	// The background changes only through PickBackground, which copies

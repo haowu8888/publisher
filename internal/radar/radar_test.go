@@ -122,7 +122,7 @@ func TestRunGroupsAndScores(t *testing.T) {
 	if d == nil || len(d.Topics) != 1 || d.Topics[0].Title != "OpenAI 发布 GPT-7" {
 		t.Fatalf("digest = %+v", d)
 	}
-	r.Mark(topics[0].ID, "dismissed", "", now)
+	r.Mark(topics[0].ID, "dismissed", "", "", now)
 	if d := r.Digest("2026-12-10", now, true); len(d.Topics) != 1 {
 		t.Fatal("digest changed once chosen")
 	}
@@ -194,35 +194,35 @@ func TestHistoryFit(t *testing.T) {
 func TestMarkAndRecheck(t *testing.T) {
 	r := newRadar(t, nil, nil)
 	r.st.s.Topics[1] = &Topic{ID: 1, Title: "OpenAI 发布 GPT-7", Form: "新闻", News: 5, Verify: 5, FirstAt: now, CreatedAt: now, Status: "open"}
-	if _, err := r.Mark(1, "picked", "海报", now); err == nil {
+	if _, err := r.Mark(1, "picked", "海报", "", now); err == nil {
 		t.Fatal("bad form taken")
 	}
-	if _, err := r.Mark(1, "picked", "新闻", now); err != nil {
+	if _, err := r.Mark(1, "picked", "新闻", "", now); err != nil {
 		t.Fatal(err)
 	}
 	if p := r.Picked(now); len(p) != 1 || p[0].Pick != "新闻" {
 		t.Fatalf("picked = %+v", p)
 	}
-	if _, err := r.Mark(9, "done", "", now); !errors.Is(err, ErrNoTopic) {
+	if _, err := r.Mark(9, "done", "", "", now); !errors.Is(err, ErrNoTopic) {
 		t.Fatalf("missing = %v", err)
 	}
 	// Picked as a news video and an article too: done as one, it waits as
 	// the other; done as both, it is done.
-	r.Mark(1, "picked", "图文", now)
-	if v, _ := r.Mark(1, "done", "新闻", now); v.Status != "picked" || strings.Join(v.Picks, ",") != "图文" || strings.Join(v.Made, ",") != "新闻" || v.Pick != "图文" {
+	r.Mark(1, "picked", "图文", "", now)
+	if v, _ := r.Mark(1, "done", "新闻", "", now); v.Status != "picked" || strings.Join(v.Picks, ",") != "图文" || strings.Join(v.Made, ",") != "新闻" || v.Pick != "图文" {
 		t.Fatalf("after news done = %+v", v.Topic)
 	}
-	if v, _ := r.Mark(1, "done", "图文", now); v.Status != "done" || v.Picks != nil || len(v.Made) != 2 {
+	if v, _ := r.Mark(1, "done", "图文", "", now); v.Status != "done" || v.Picks != nil || len(v.Made) != 2 {
 		t.Fatalf("after both done = %+v", v.Topic)
 	}
 	// Picked again after done: waits once more.
-	if v, _ := r.Mark(1, "picked", "日报", now); v.Status != "picked" || v.Pick != "日报" {
+	if v, _ := r.Mark(1, "picked", "日报", "", now); v.Status != "picked" || v.Pick != "日报" {
 		t.Fatalf("picked after done = %+v", v.Topic)
 	}
-	if v, _ := r.Mark(1, "open", "日报", now); v.Status != "done" {
+	if v, _ := r.Mark(1, "open", "日报", "", now); v.Status != "done" {
 		t.Fatalf("pick taken back = %+v", v.Topic)
 	}
-	r.Mark(1, "open", "", now)
+	r.Mark(1, "open", "", "", now)
 	r.made = func() []string { return []string{"OpenAI 发布 GPT-7（已写好）"} }
 	r.ask = func(ctx context.Context, system, user string, out any) error {
 		if !strings.Contains(system, "已经做过") {
@@ -370,10 +370,10 @@ func TestDoneAndDismissMany(t *testing.T) {
 	r.st.s.Topics[1] = &Topic{ID: 1, Title: "A", Form: "图文", Status: "open", FirstAt: now.Add(-2 * time.Hour)}
 	r.st.s.Topics[2] = &Topic{ID: 2, Title: "B", Form: "图文", Status: "picked", Picks: []string{"图文"}, FirstAt: now.Add(-3 * time.Hour)}
 	r.st.s.Topics[3] = &Topic{ID: 3, Title: "C", Form: "新闻", Status: "open", FirstAt: now.Add(-4 * time.Hour)}
-	if _, err := r.Mark(1, "done", "图文", now.Add(-time.Hour)); err != nil {
+	if _, err := r.Mark(1, "done", "图文", "", now.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Mark(2, "done", "图文", now); err != nil {
+	if _, err := r.Mark(2, "done", "图文", "", now); err != nil {
 		t.Fatal(err)
 	}
 	done := r.Done(now)

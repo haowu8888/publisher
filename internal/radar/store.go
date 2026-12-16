@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -39,7 +40,10 @@ type Topic struct {
 	Why string `json:"why,omitempty"`
 	// Risk is what the model says Chinese platforms may take down or hold
 	// back in it (VPNs, politics, rumours about companies), if anything.
-	Risk       string    `json:"risk,omitempty"`
+	Risk string `json:"risk,omitempty"`
+	// Tag is the topic's kind, one of Tags; empty until the model gives
+	// it (topics before 2026-12-16 get theirs in a later run).
+	Tag        string    `json:"tag,omitempty"`
 	DoneBefore bool      `json:"doneBefore,omitempty"`
 	FirstAt    time.Time `json:"firstAt"`
 	CreatedAt  time.Time `json:"createdAt"`
@@ -53,6 +57,9 @@ type Topic struct {
 	Made     []string  `json:"made,omitempty"`
 	Pick     string    `json:"pick,omitempty"`
 	StatusAt time.Time `json:"statusAt,omitzero"`
+	// Titles are the titles of what was made, by form, as the writing
+	// workflows give them when they mark the topic done.
+	Titles map[string]string `json:"titles,omitempty"`
 }
 
 // SourceState is how a source's last read went.
@@ -70,9 +77,12 @@ type state struct {
 	SourceStates map[string]SourceState `json:"sourceStates"`
 	Digests      map[string][]int       `json:"digests"`
 	Reports      map[string]*Report     `json:"reports"`
-	LastRun      time.Time              `json:"lastRun,omitzero"`
-	LastError    string                 `json:"lastError,omitempty"`
-	Settings     Settings               `json:"settings"`
+	// Made are the works made from topics, kept past the topics, to sum
+	// up how each tag's works played.
+	Made      []MadeWork `json:"made,omitempty"`
+	LastRun   time.Time  `json:"lastRun,omitzero"`
+	LastError string     `json:"lastError,omitempty"`
+	Settings  Settings   `json:"settings"`
 }
 
 // How long things are kept: stories long enough to know a link seen, topics
@@ -157,6 +167,7 @@ func (st *store) save(now time.Time) error {
 			delete(st.s.Digests, d)
 		}
 	}
+	st.s.Made = slices.DeleteFunc(st.s.Made, func(m MadeWork) bool { return now.Sub(m.At) > keepMade })
 	data, err := json.Marshal(st.s)
 	if err != nil {
 		return err

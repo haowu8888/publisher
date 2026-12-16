@@ -67,6 +67,13 @@ func newRadar(path string, data *Data, s *store.Store) (*Radar, error) {
 	}
 	x := &Radar{r: r, data: data, store: s}
 	r.OnProgress = x.changed
+	// How each tag's works played comes from the stats, made again after
+	// each read.
+	r.Works = data.works
+	data.onRead = func() {
+		r.RefreshTags(time.Now())
+		x.changed()
+	}
 	// A run's page shows how long it has waited on what.
 	go func() {
 		for range time.Tick(10 * time.Second) {
@@ -104,7 +111,7 @@ func (x *Radar) changed() { RadarUpdated.Broadcast(x.Info()) }
 // Mark sets a topic's status: picked (with the form to make it in: 图文,
 // 新闻, 日报 or 解说), done, dismissed, or open again.
 func (x *Radar) Mark(id int, status, pick string) (radar.TopicView, error) {
-	t, err := x.r.Mark(id, status, pick, time.Now())
+	t, err := x.r.Mark(id, status, pick, "", time.Now())
 	if err == nil {
 		x.changed()
 	}

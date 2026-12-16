@@ -3,7 +3,7 @@
 // radar's settings: models, weights, times, prompts, sources) and the 周报
 // page. main.ts draws them into its view and passes clicks and inputs on.
 import { Radar } from "./mygo";
-import type { Model, RadarInfo, Report, Settings as RadarSettings, TopicView } from "./mygo";
+import type { Model, RadarInfo, Report, Settings as RadarSettings, TagStat, TagStats, TopicView } from "./mygo";
 import { count, signed } from "./chart";
 import { esc } from "./util";
 
@@ -39,6 +39,7 @@ const s = {
   draft: null as RadarSettings | null,
   testing: {} as Record<string, { ok: boolean; ms?: number; reply?: string; error?: string } | "…">,
   making: false,
+  tagsOpen: true,
 };
 
 export function initRadar(h: Host) {
@@ -256,6 +257,7 @@ function topicsBody(r: RadarInfo) {
                 : `<p class="muted"><small>已收起，点「展开」可撤销恢复。</small></p>`
           }
         </div>
+        ${tagsPanel(r.tags)}
         <div class="section">
           <div class="r-sec-head">
             <h3>信息源 <small class="muted">${r.sources.length - failing.length}/${r.sources.length} 正常</small></h3>
@@ -303,7 +305,7 @@ function item(t: TopicView) {
       <p class="sum">${esc(t.summary)}</p>
       <div class="meta"><span>${esc(when(t.firstAt))}</span>${statusWhen}<span>${outlets.length} 家来源${regions.length ? `（${esc(regions.slice(0, 4).join("、"))}）` : ""}</span><span class="pill">建议${esc(t.form)}</span>${
         t.reports.some((x) => x.primary) ? `<span class="pill ok">官方来源</span>` : ""
-      }${t.doneBefore ? `<span class="pill warn">可能做过</span>` : ""}${
+      }${t.tag ? `<span class="pill info">${esc(t.tag)}</span>` : ""}${peerNote(t)}${t.doneBefore ? `<span class="pill warn">可能做过</span>` : ""}${
         t.risk ? `<span class="pill warn r-risk" title="${esc(t.risk)}">平台风险</span>` : ""
       }<button class="link r-exp" data-rexp="${t.id}">${exp ? "收起" : "详情"}</button></div>
       ${t.why ? `<div class="why"><span class="score-dims">${esc(parts)}</span> · ${esc(t.why)}</div>` : `<div class="why"><span class="score-dims">${esc(parts)}</span></div>`}
@@ -313,6 +315,48 @@ function item(t: TopicView) {
       <div class="actions">${action}</div>
     </div>
   </li>`;
+}
+
+// peerText says how the account's works of a tag played against all.
+const peerText = (p: TagStat) => {
+  const rel = p.ratio >= 1.15 ? "高于平均" : p.ratio > 0 && p.ratio <= 0.87 ? "低于平均" : "和平均差不多";
+  return `同类 7 天中位 ${count(Math.round(p.medianViews7d))}，${rel}`;
+};
+
+function peerNote(t: TopicView) {
+  const p = t.peer;
+  if (!p) return "";
+  if (!p.enough) return `<span class="muted r-peer" title="同类作品只有 ${p.works} 篇，不够 5 篇，不加减分">同类作品 ${p.works} 篇</span>`;
+  const cls = p.ratio >= 1.15 ? "up" : p.ratio <= 0.87 ? "down" : "";
+  const pts = t.dataPoints ? `，打分${t.dataPoints > 0 ? "+" : ""}${t.dataPoints}` : "";
+  return `<span class="r-peer ${cls}" title="${p.works} 篇同类作品，发布后 7 天播放中位数是整体的 ${p.ratio} 倍${esc(pts)}">${esc(peerText(p))}</span>`;
+}
+
+// tagsPanel is 各类选题表现: the works made from topics, by tag, and
+// their views 7 days after publishing against all works'.
+function tagsPanel(ts?: TagStats | null) {
+  const head = (extra: string) => `<div class="r-sec-head"><h3>各类选题表现 <small class="muted">${extra}</small></h3>${
+    ts?.tags.length ? `<button class="ghost sm" data-ract="toggle-tags">${s.tagsOpen ? "收起" : "展开"}</button>` : ""
+  }</div>`;
+  if (!ts || !ts.works) {
+    return `<div class="section">${head("")}<p class="muted"><small>作品发布满 7 天、读到数据后，按选题分类统计 7 天播放；做完选题时写作流程传回成品标题（radar.py done --title），对得更准。</small></p></div>`;
+  }
+  const max = Math.max(1, ...ts.tags.map((t) => t.medianViews7d));
+  const rows = ts.tags
+    .map((t) => {
+      const pct = Math.max(4, Math.round((t.medianViews7d / max) * 100));
+      const cls = !t.enough ? "muted" : t.ratio >= 1.15 ? "up" : t.ratio <= 0.87 ? "down" : "";
+      return `<tr title="${t.enough ? "" : "不到 5 篇，只作参考，不加减分"}"><td>${esc(t.tag)}</td><td class="num">${t.works}</td><td class="num"><div>${count(Math.round(t.medianViews7d))}</div><div class="mini-bar"><span style="width:${pct}%"></span></div></td><td class="num ${cls}">${t.ratio ? `${t.ratio.toFixed(2)}×` : "—"}</td></tr>`;
+    })
+    .join("");
+  return `<div class="section">${head(`${ts.tagged}/${ts.works} 篇对上选题 · 整体中位 ${count(Math.round(ts.medianViews7d))}`)}${
+    !ts.tags.length
+      ? `<p class="muted"><small>已有 ${ts.works} 篇作品有 7 天数据，但还没有对上带分类的选题。</small></p>`
+      : s.tagsOpen
+        ? `<table class="stats-table r-tags"><thead><tr><th>分类</th><th class="num">作品</th><th class="num">7 天中位</th><th class="num">比整体</th></tr></thead><tbody>${rows}</tbody></table>
+           <p class="muted"><small>灰色的类别不到 5 篇，不影响打分。</small></p>`
+        : ""
+  }</div>`;
 }
 
 // ---- 雷达设置 ----
@@ -361,13 +405,14 @@ function settingsBody() {
       ${field("周报复盘用", `<select id="ru-report">${opts(d.use.report ?? "")}</select>`, "每周一次")}
     </div>
   </div>
-  <div class="section"><h3>打分权重 <small class="muted">四项合计 100，现在 ${sum}${sum === 100 ? "" : "（会按比例换算）"}</small></h3>
+  <div class="section"><h3>打分权重 <small class="muted">前四项合计 100，现在 ${sum}${sum === 100 ? "" : "（会按比例换算）"}</small></h3>
     <div class="r-grid">
       ${field("新闻价值", `<input type="number" id="rw-news" min="0" max="100" value="${w.news}">`)}
       ${field("可核实", `<input type="number" id="rw-verify" min="0" max="100" value="${w.verify}">`)}
       ${field("本账号预期表现", `<input type="number" id="rw-fit" min="0" max="100" value="${w.fit}">`, "按近一个月作品播放判断")}
       ${field("时效", `<input type="number" id="rw-fresh" min="0" max="100" value="${w.fresh}">`)}
       ${field("每多一家来源加分", `<input type="number" id="rw-outlet" min="0" max="10" value="${w.outlet}">`, "最多算 4 家")}
+      ${field("数据（各类选题表现）", `<input type="number" id="rw-data" min="0" max="30" value="${w.data ?? 8}">`, "同类作品 7 天播放中位数是整体的 2 倍加满这么多分、一半减满；不到 5 篇的类别不加减")}
     </div>
   </div>
   <div class="section"><h3>时间和数量</h3>
@@ -379,7 +424,7 @@ function settingsBody() {
     </div>
   </div>
   <div class="section"><h3>提示词 <small class="muted">改了就用你写的；「恢复默认」用内置的</small></h3>
-    ${prompt("scoring", "选题打分", "输入：已有选题、最近已发布、账号历史表现、新报道；输出格式要保持不变，程序按它解析")}
+    ${prompt("scoring", "选题打分", "输入：已有选题、最近已发布、账号历史表现、各类选题表现、待补标签、新报道；输出格式（含每条的 tag 和补标签用的 tags）要保持不变，程序按它解析")}
     ${prompt("report", "周报复盘", "输入一周的数据，输出 summary / highlights / concerns / next")}
   </div>
   <div class="section"><h3>信息源 <small class="muted">取消勾选就不再读</small></h3>
@@ -425,7 +470,7 @@ function collect() {
     m.key = q<HTMLInputElement>(".rm-key", el).value.trim();
   });
   d.use = { scoring: val("ru-scoring"), report: val("ru-report") };
-  d.weights = { news: +val("rw-news"), verify: +val("rw-verify"), fit: +val("rw-fit"), fresh: +val("rw-fresh"), outlet: +val("rw-outlet") };
+  d.weights = { news: +val("rw-news"), verify: +val("rw-verify"), fit: +val("rw-fit"), fresh: +val("rw-fresh"), outlet: +val("rw-outlet"), data: +val("rw-data") };
   d.digestAt = val("r-digestAt");
   d.digestSize = +val("r-digestSize");
   d.runEveryHours = +val("r-every");
@@ -541,7 +586,9 @@ export async function radarClick(target: HTMLElement): Promise<boolean> {
     return true;
   }
   try {
-    if (d.rtab) {
+    if (d.ract === "toggle-tags") {
+      s.tagsOpen = !s.tagsOpen;
+    } else if (d.rtab) {
       collect();
       s.tab = d.rtab as "topics" | "settings";
     } else if (d.rform !== undefined) {

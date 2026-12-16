@@ -43,6 +43,18 @@ type Queue struct {
 	afterRun func()
 	// gate refuses tasks when the app is not licensed.
 	gate func() error
+	// promo changes the material as it goes out to a platform (the promo
+	// line), with a note for the task's last step.
+	promo func(m store.Material, platform string) (store.Material, string)
+}
+
+// Promo has fn change each task's copy of its material just before it is
+// published, as to add the promo line to its text, and say what it did in
+// a note for the task's last step. The material in the store stays as it
+// was, so a retry or a resumed task adds the line once again, not twice.
+// Call it before tasks run.
+func (q *Queue) Promo(fn func(m store.Material, platform string) (store.Material, string)) {
+	q.promo = fn
 }
 
 // Gate has fn approve every task added, retried or run: without a license
@@ -231,8 +243,9 @@ func (q *Queue) run(t store.Task) (keep bool) {
 	q.browser.ForgetLast()
 	// Queued while the trial ran, run after it ended.
 	err := q.allowed()
+	var promoNote string
 	if err == nil {
-		err = q.publish(ctx, t)
+		promoNote, err = q.publish(ctx, t)
 	}
 	if errors.Is(err, platforms.ErrNotLoggedIn) {
 		q.onLoggedOut(t.Platform)
@@ -242,6 +255,7 @@ func (q *Queue) run(t store.Task) (keep bool) {
 	if m, err := q.store.Material(t.MaterialID); err == nil {
 		note = wording.Note(wording.On(wording.Check(platforms.Wording(m)), t.Platform))
 	}
+	note += promoNote
 	var handOver *platforms.HandOver
 	handed := errors.As(err, &handOver)
 	shot := err != nil && !handed && !errors.Is(err, context.Canceled) && q.screenshot(t.ID)
@@ -322,37 +336,42 @@ func (q *Queue) PruneShots() {
 	}
 }
 
-func (q *Queue) publish(ctx context.Context, t store.Task) error {
+// publish runs t's platform's publishing, returning the promo's note.
+func (q *Queue) publish(ctx context.Context, t store.Task) (string, error) {
 	p := platforms.Get(t.Platform)
 	if p == nil {
-		return fmt.Errorf("未知平台 %q", t.Platform)
+		return "", fmt.Errorf("未知平台 %q", t.Platform)
 	}
 	if !p.Ready() {
-		return fmt.Errorf("%s 的自动发布还在开发中", p.Name)
+		return "", fmt.Errorf("%s 的自动发布还在开发中", p.Name)
 	}
 	m, err := q.store.Material(t.MaterialID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// A file moved or renamed since it was imported fails here, by name,
 	// rather than halfway through a form.
 	for _, f := range append([]string{m.VideoPath, m.ArticlePath, m.CoverPath}, m.Images...) {
 		if _, err := os.Stat(f); f != "" && err != nil {
-			return fmt.Errorf("素材文件不存在：%s，请在素材里重新选择", f)
+			return "", fmt.Errorf("素材文件不存在：%s，请在素材里重新选择", f)
 		}
 	}
 	if err := p.Allow(m, t.Mode); err != nil {
-		return err
+		return "", err
 	}
 	if p.Cookie != "" {
 		if ok, err := p.CheckLogin(ctx, q.browser); err != nil {
-			return err
+			return "", err
 		} else if !ok {
-			return platforms.ErrNotLoggedIn
+			return "", platforms.ErrNotLoggedIn
 		}
 	}
+	var note string
+	if q.promo != nil {
+		m, note = q.promo(m, t.Platform)
+	}
 	st := q.store.Settings()
-	return p.Publish(ctx, q.browser, platforms.Job{
+	return note, p.Publish(ctx, q.browser, platforms.Job{
 		Material:   m,
 		Mode:       t.Mode,
 		Collection: st.Collection(m, p.ID),
