@@ -25,6 +25,20 @@ export function initPromo(h: Host) {
 
 const lines = (v?: string[]) => (v ?? []).join("\n");
 
+// Which folds of the section are open; kept across redraws (the settings
+// page redraws on every save) for as long as the app runs.
+const folds: Record<string, boolean> = { platforms: false, uses: true };
+document.addEventListener(
+  "toggle",
+  (e) => {
+    const el = e.target as HTMLDetailsElement;
+    if (el.dataset?.promoFold) folds[el.dataset.promoFold] = el.open;
+  },
+  true,
+);
+const fold = (id: string, summary: string, body: string) =>
+  `<details class="promo-fold" data-promo-fold="${id}" ${folds[id] ? "open" : ""}><summary>${summary}</summary><div class="promo-scroll">${body}</div></details>`;
+
 export function promoSection(info: SettingsInfo) {
   const p = info.settings.promo ?? ({} as PromoSettings);
   const d = info.promoDefaults;
@@ -43,13 +57,13 @@ export function promoSection(info: SettingsInfo) {
     .join("");
   const codes = s.codes;
   const table = codes
-    ? `<table class="stats-table promo-uses"><thead><tr><th>平台</th><th>口令</th><th>渠道</th><th class="num">领取次数</th><th>状态</th></tr></thead><tbody>${codes
+    ? fold("uses", `领取情况 <small class="muted">${codes.length} 个口令，共领 ${codes.reduce((n, c) => n + (c.found ? c.uses : 0), 0)} 次</small>`, `<table class="stats-table promo-uses"><thead><tr><th>平台</th><th>口令</th><th>渠道</th><th class="num">领取次数</th><th>状态</th></tr></thead><tbody>${codes
         .map(
           (c) => `<tr><td>${esc(c.name)}</td><td><code>${esc(c.code)}</code></td><td class="muted">${esc(c.channel)}</td><td class="num">${c.found ? c.uses : "—"}</td><td>${
             c.error ? `<span class="err">${esc(c.error)}</span>` : c.found ? (c.active ? `<span class="pill ok">可领取</span>` : `<span class="pill warn">已停用</span>`) : `<span class="muted">通行证上还没有</span>`
           }</td></tr>`,
         )
-        .join("")}</tbody></table>`
+        .join("")}</tbody></table>`)
     : "";
   return `<div class="section" id="promo-sec">
       <h3>引流</h3>
@@ -63,8 +77,11 @@ export function promoSection(info: SettingsInfo) {
         <label class="r-field"><span>文章结尾（一行一条，按发布轮换）</span><textarea data-promo="article" rows="3" spellcheck="false" placeholder="${esc(lines(d.article))}">${esc(lines(p.article))}</textarea></label>
         <small class="muted">留空用灰字的内置引流语。<b>{口令}</b> 换成下面各平台的口令。别写网址、微信、私信这类，平台会当成站外导流；保存和发布时都会查违禁词，命中红线的不加，在任务步骤里注明。</small>
       </div>
-      <h4>各平台 <small class="muted">关掉的平台不加；口令 2–24 位字母、数字或汉字，各平台不能重复，留空用灰字的默认</small></h4>
-      <div class="promo-grid">${rows}</div>`
+      ${fold(
+        "platforms",
+        `各平台口令 <small class="muted">${d.platforms.filter((x) => enabled(x.id)).length}/${d.platforms.length} 个平台加引流语；点开改</small>`,
+        `<small class="muted">关掉的平台不加；口令 2–24 位字母、数字或汉字，各平台不能重复，留空用灰字的默认</small><div class="promo-grid">${rows}</div>`,
+      )}`
           : ""
       }
       <h4>通行证</h4>

@@ -1,6 +1,9 @@
 package radar
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"math"
 	"slices"
 	"sort"
@@ -69,7 +72,8 @@ type TagStat struct {
 type TagStats struct {
 	Tags []TagStat `json:"tags"`
 	// Works and Median7d are all works with views at 7 days, tagged or not;
-	// Tagged those of them matched to a topic with a tag.
+	// Tagged those of them with a tag, from the topic they were made from
+	// or, with no topic known, from their title.
 	Works    int       `json:"works"`
 	Median7d float64   `json:"medianViews7d"`
 	Tagged   int       `json:"tagged"`
@@ -251,8 +255,9 @@ func matchDone(topics map[int]*Topic, made []MadeWork, works []WorkPerf) []MadeW
 }
 
 // tagStats sums up works by the tags of the topics they were made from.
-// topics give the tags of the topics still kept, made's own the others'.
-func tagStats(works []WorkPerf, made []MadeWork, topics map[int]*Topic, now time.Time) TagStats {
+// topics give the tags of the topics still kept, made's own the others';
+// a work no topic is known for takes its own tag from byTitle.
+func tagStats(works []WorkPerf, made []MadeWork, topics map[int]*Topic, byTitle map[string]string, now time.Time) TagStats {
 	out := TagStats{Tags: []TagStat{}, At: now}
 	var all []int64
 	byTag := map[string][]int64{}
@@ -273,6 +278,9 @@ func tagStats(works []WorkPerf, made []MadeWork, topics map[int]*Topic, now time
 			if tag != "" {
 				break
 			}
+		}
+		if tag == "" {
+			tag = byTitle[foldTitle(w.Title)]
 		}
 		if tag != "" {
 			byTag[tag] = append(byTag[tag], w.Views7d)
@@ -342,7 +350,7 @@ func (r *Radar) RefreshTags(now time.Time) *TagStats {
 		r.st.s.Made = append(r.st.s.Made, found...)
 		r.st.save(now)
 	}
-	ts := tagStats(works, r.st.s.Made, r.st.s.Topics, now)
+	ts := tagStats(works, r.st.s.Made, r.st.s.Topics, r.st.s.WorkTags, now)
 	r.st.mu.Unlock()
 	r.tags.Store(&ts)
 	return &ts
@@ -371,4 +379,83 @@ func (r *Radar) tagTable() map[string]any {
 		return nil
 	}
 	return map[string]any{"整体七天播放中位数": ts.Median7d, "整体作品数": ts.Works, "各类": rows}
+}
+
+// workTagBatch is the most work titles tagged in one call.
+const workTagBatch = 80
+
+// workTagPrompt asks the model to put published works under the tags by
+// their titles.
+const workTagPrompt = `你在给一个 AI 资讯账号已发布的作品分类。输入是作品标题列表（i 是序号）。
+按标题判断每篇主要讲的是哪一类，只能从这些分类里选一个：` + "模型发布、产品功能、公司商业、资本融资、政策监管、芯片算力、机器人、研究论文、安全伦理、开源、应用案例、其他" + `。
+拿不准就选最接近的；和 AI、科技都不沾边的选「其他」。
+只输出 JSON：{"tags":[{"i":0,"tag":"模型发布"}]}，每个序号都要有。`
+
+// tagWorks has the model tag, by title, the published works that no
+// topic is known for and that have no tag yet, those with views at 7
+// days first; at most workTagBatch a call. Works made from a known topic
+// go by the topic's tag and are left alone.
+func (r *Radar) tagWorks(ctx context.Context, ask Asker, now time.Time) error {
+	if r.Works == nil || ask == nil {
+		return nil
+	}
+	works := r.Works()
+	r.st.mu.Lock()
+	var todo []WorkPerf
+	seen := map[string]bool{}
+	for _, w := range works {
+		key := foldTitle(w.Title)
+		if key == "" || seen[key] || r.st.s.WorkTags[key] != "" {
+			continue
+		}
+		seen[key] = true
+		if slices.ContainsFunc(r.st.s.Made, func(m MadeWork) bool {
+			return w.PublishedAt.Sub(m.At).Abs() <= workWindow && sameWork(w.Title, m.Title)
+		}) {
+			continue
+		}
+		todo = append(todo, w)
+	}
+	r.st.mu.Unlock()
+	if len(todo) == 0 {
+		return nil
+	}
+	sort.SliceStable(todo, func(i, j int) bool {
+		if todo[i].Has7d != todo[j].Has7d {
+			return todo[i].Has7d
+		}
+		return todo[i].PublishedAt.After(todo[j].PublishedAt)
+	})
+	todo = todo[:min(len(todo), workTagBatch)]
+	type item struct {
+		I     int    `json:"i"`
+		Title string `json:"标题"`
+	}
+	in := make([]item, len(todo))
+	for i, w := range todo {
+		in[i] = item{i, w.Title}
+	}
+	data, _ := json.Marshal(map[string]any{"作品": in})
+	var reply struct {
+		Tags []struct {
+			I   int    `json:"i"`
+			Tag string `json:"tag"`
+		} `json:"tags"`
+	}
+	if err := ask(ctx, workTagPrompt, string(data), &reply); err != nil {
+		return fmt.Errorf("给作品分类：%w", err)
+	}
+	r.st.mu.Lock()
+	if r.st.s.WorkTags == nil {
+		r.st.s.WorkTags = map[string]string{}
+	}
+	for _, t := range reply.Tags {
+		if tag := cleanTag(t.Tag); tag != "" && t.I >= 0 && t.I < len(todo) {
+			r.st.s.WorkTags[foldTitle(todo[t.I].Title)] = tag
+		}
+	}
+	err := r.st.save(now)
+	r.st.mu.Unlock()
+	r.RefreshTags(now)
+	return err
 }

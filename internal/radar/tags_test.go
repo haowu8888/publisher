@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func TestTagStats(t *testing.T) {
 	made = append(made, MadeWork{TopicID: 9, Title: "英伟达发布新芯片（完整版）", Tag: "芯片算力", At: day(-3)})
 	// No 7-day views; and one not made from a topic.
 	works = append(works, WorkPerf{Title: "没满七天", PublishedAt: day(-1)}, WorkPerf{Title: "自己找的题", PublishedAt: day(-10), Views7d: 500, Has7d: true})
-	ts := tagStats(works, made, topics, now)
+	ts := tagStats(works, made, topics, nil, now)
 	if ts.Works != 8 || ts.Tagged != 7 || ts.Median7d != 2500 {
 		t.Fatalf("all = %+v", ts)
 	}
@@ -124,6 +125,9 @@ func TestMarkTitle(t *testing.T) {
 func TestTagsInScoring(t *testing.T) {
 	var seen map[string]json.RawMessage
 	r := newRadar(t, map[string]string{"https://news/feed": rss([3]string{"OpenAI launches GPT-7", "https://techcrunch.com/gpt7", ago(1)})}, asker(func(in map[string]json.RawMessage) any {
+		if in["作品"] != nil { // tagWorks after the scoring
+			return map[string]any{"tags": []any{}}
+		}
 		seen = in
 		return map[string]any{
 			"items": []any{map[string]any{"i": 0, "relevant": true, "new": map[string]any{"title": "OpenAI 发布 GPT-7", "summary": "s", "form": "新闻", "news": 8, "verify": 6, "tag": "模型发布"}}},
@@ -162,5 +166,53 @@ func TestTagsInScoring(t *testing.T) {
 	r.st.s.Settings.Weights.Data = &zero
 	if tp2 := r.Topics(now, 72)[0]; tp2.DataPoints != 0 || tp2.Score != tp.Score-5 {
 		t.Fatalf("zero weight = %d %d", tp2.DataPoints, tp2.Score)
+	}
+}
+
+// TestTagWorks tags by title the works no topic is known for, and the
+// stats by tag take those tags.
+func TestTagWorks(t *testing.T) {
+	var asked []string
+	r := newRadar(t, nil, asker(func(in map[string]json.RawMessage) any {
+		var items []struct {
+			I     int    `json:"i"`
+			Title string `json:"标题"`
+		}
+		json.Unmarshal(in["作品"], &items)
+		var out []any
+		for _, it := range items {
+			asked = append(asked, it.Title)
+			tag := "芯片算力"
+			if strings.HasPrefix(it.Title, "模型") {
+				tag = "模型发布"
+			}
+			out = append(out, map[string]any{"i": it.I, "tag": tag})
+		}
+		return map[string]any{"tags": out}
+	}))
+	r.st.s.Made = []MadeWork{{TopicID: 1, Title: "选题作品", Tag: "开源", At: now.Add(-10 * 24 * time.Hour)}}
+	r.Works = func() []WorkPerf {
+		w := []WorkPerf{{Title: "选题作品", PublishedAt: now.Add(-10 * 24 * time.Hour), Views7d: 500, Has7d: true}}
+		for i := range 5 {
+			w = append(w, WorkPerf{Title: "模型旧作" + string(rune('A'+i)), PublishedAt: now.Add(-40 * 24 * time.Hour), Views7d: 3000, Has7d: true})
+			w = append(w, WorkPerf{Title: "芯片旧作" + string(rune('A'+i)), PublishedAt: now.Add(-40 * 24 * time.Hour), Views7d: 800, Has7d: true})
+		}
+		return w
+	}
+	if err := r.tagWorks(context.Background(), r.ask, now); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 10 || slices.Contains(asked, "选题作品") {
+		t.Fatalf("asked %v", asked)
+	}
+	ts := r.TagStats(now)
+	if ts.Tagged != 11 || ts.Of("模型发布").Works != 5 || !ts.Of("模型发布").Enough || ts.Of("开源").Works != 1 {
+		t.Fatalf("stats %+v", ts)
+	}
+	// Tagged once: a second round asks nothing.
+	asked = nil
+	r.tagWorks(context.Background(), r.ask, now)
+	if len(asked) != 0 {
+		t.Fatalf("asked again %v", asked)
 	}
 }

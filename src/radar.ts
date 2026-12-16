@@ -349,9 +349,9 @@ function tagsPanel(ts?: TagStats | null) {
       return `<tr title="${t.enough ? "" : "不到 5 篇，只作参考，不加减分"}"><td>${esc(t.tag)}</td><td class="num">${t.works}</td><td class="num"><div>${count(Math.round(t.medianViews7d))}</div><div class="mini-bar"><span style="width:${pct}%"></span></div></td><td class="num ${cls}">${t.ratio ? `${t.ratio.toFixed(2)}×` : "—"}</td></tr>`;
     })
     .join("");
-  return `<div class="section">${head(`${ts.tagged}/${ts.works} 篇对上选题 · 整体中位 ${count(Math.round(ts.medianViews7d))}`)}${
+  return `<div class="section">${head(`${ts.tagged}/${ts.works} 篇已分类 · 整体中位 ${count(Math.round(ts.medianViews7d))}`)}${
     !ts.tags.length
-      ? `<p class="muted"><small>已有 ${ts.works} 篇作品有 7 天数据，但还没有对上带分类的选题。</small></p>`
+      ? `<p class="muted"><small>已有 ${ts.works} 篇作品有 7 天数据，还没分好类：对不上选题的作品，下一轮抓取时让模型按标题分类。</small></p>`
       : s.tagsOpen
         ? `<table class="stats-table r-tags"><thead><tr><th>分类</th><th class="num">作品</th><th class="num">7 天中位</th><th class="num">比整体</th></tr></thead><tbody>${rows}</tbody></table>
            <p class="muted"><small>灰色的类别不到 5 篇，不影响打分。</small></p>`

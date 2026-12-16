@@ -79,10 +79,14 @@ type state struct {
 	Reports      map[string]*Report     `json:"reports"`
 	// Made are the works made from topics, kept past the topics, to sum
 	// up how each tag's works played.
-	Made      []MadeWork `json:"made,omitempty"`
-	LastRun   time.Time  `json:"lastRun,omitzero"`
-	LastError string     `json:"lastError,omitempty"`
-	Settings  Settings   `json:"settings"`
+	Made []MadeWork `json:"made,omitempty"`
+	// WorkTags are published works' tags by their folded title, for the
+	// works no topic is known for (made before the radar, or from topics
+	// long gone): the model tags them by title (tagWorks).
+	WorkTags  map[string]string `json:"workTags,omitempty"`
+	LastRun   time.Time         `json:"lastRun,omitzero"`
+	LastError string            `json:"lastError,omitempty"`
+	Settings  Settings          `json:"settings"`
 }
 
 // How long things are kept: stories long enough to know a link seen, topics

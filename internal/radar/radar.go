@@ -205,6 +205,13 @@ func (r *Radar) Run(ctx context.Context, now time.Time) bool {
 	var err error
 	if ask := r.asker("scoring"); ask != nil {
 		err = r.score(ctx, now, ask)
+		// Older works no topic is known for get a tag by title, so the
+		// stats by tag have something to go by from the start.
+		if err == nil && ctx.Err() == nil {
+			if e := r.tagWorks(ctx, ask, now); e != nil {
+				log.Println("radar:", e)
+			}
+		}
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("这一轮超过 %d 分钟，停下了，没打完分的留到下一轮（多半是模型一直超时）", int(runLimit.Minutes()))
