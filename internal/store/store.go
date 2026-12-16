@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"publisher/internal/wording"
 )
 
 // Kind is what a material is, and so which platforms can take it.
@@ -178,6 +180,9 @@ type Settings struct {
 	// Promo is the line added to what goes out, leading readers to the
 	// author's products (引流).
 	Promo Promo `json:"promo"`
+	// Wording is the user's own words platforms forbid and the built-in
+	// ones turned off (选题 → 违禁词); only Words.Save changes it.
+	Wording wording.Config `json:"wording"`
 }
 
 // Promo is the line added at the end of a video's description and an
@@ -789,4 +794,13 @@ func (s *Store) SetSettings(st Settings) error {
 	defer s.mu.Unlock()
 	s.d.Settings = st
 	return s.save()
+}
+
+// UpdateSettings applies fn to the app's preferences and returns the
+// result, so a part of them changes without overwriting the rest.
+func (s *Store) UpdateSettings(fn func(*Settings)) (Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(&s.d.Settings)
+	return s.d.Settings, s.save()
 }

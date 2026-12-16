@@ -21,6 +21,29 @@ export interface AccountInfo {
   checkedAt: string;
 }
 
+export interface Builtin {
+  id: string;
+  kind: string;
+  block?: boolean;
+  title?: boolean;
+  fix: string;
+  platforms?: string[];
+  terms: BuiltinTerm[];
+  note?: string;
+}
+
+export interface BuiltinTerm {
+  id: string;
+  word: string;
+  regex?: boolean;
+}
+
+export interface Config {
+  own?: Rule[];
+  off?: string[];
+  skipped?: string[];
+}
+
 /** DayCount is a count on a date, "2006-01-02". */
 export interface DayCount {
   date: string;
@@ -58,6 +81,8 @@ export interface Hit {
   block?: boolean;
   fix: string;
   platforms?: string[];
+  rule?: string;
+  own?: boolean;
 }
 
 export interface Import {
@@ -297,6 +322,18 @@ export interface Review {
   next: string[];
 }
 
+export interface Rule {
+  id: string;
+  word: string;
+  regex?: boolean;
+  kind: string;
+  block?: boolean;
+  title?: boolean;
+  fix?: string;
+  platforms?: string[];
+  note?: string;
+}
+
 export interface Run {
   at: string;
   works: number;
@@ -420,6 +457,7 @@ export interface StoreSettings {
   import: Import;
   ui: UI;
   promo: Promo;
+  wording: Config;
 }
 
 /** SyncInfo tells how the login sync extension reaches the app. */
@@ -476,6 +514,12 @@ export interface Task {
   shot?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface Text {
+  title: string;
+  text: string;
+  tags: string[];
 }
 
 export interface TopicView {
@@ -565,6 +609,30 @@ export interface Weights {
   data: number | null;
 }
 
+/** WordsInfo is what the tab shows. */
+export interface WordsInfo {
+  config: Config;
+  builtin: Builtin[];
+  suggested: Rule[];
+  kinds: string[];
+  platforms: WordsPlatform[];
+}
+
+/** WordsPlatform is a platform a word can be limited to. */
+export interface WordsPlatform {
+  id: string;
+  name: string;
+}
+
+/**
+ * WordsTry is what a text has by the words being edited; Error names the
+ * rules that cannot be used.
+ */
+export interface WordsTry {
+  hits: Hit[];
+  error?: string;
+}
+
 export interface Work {
   platform: string;
   id: string;
@@ -604,6 +672,30 @@ export interface WorkGroup {
 }
 
 // ---- Services ----
+
+/**
+ * Words is the 违禁词 tab of the 选题 page: the user's own words platforms
+ * forbid or hold back, the built-in ones (each can be turned off), the
+ * words suggested once, and a box to try a text. What is saved takes
+ * effect at once, for every check (wording.Configure).
+ */
+export const Words = {
+  /** Info returns the words. */
+  info(): Promise<WordsInfo> {
+    return call("Words.Info");
+  },
+  /**
+   * Save checks and stores the words and uses them from now on. A bad
+   * regular expression is an error naming its row, and nothing changes.
+   */
+  save(c: Config): Promise<WordsInfo> {
+    return call("Words.Save", c);
+  },
+  /** Try checks t by the words being edited, saved or not. */
+  try(c: Config, t: Text): Promise<WordsTry> {
+    return call("Words.Try", c, t);
+  },
+} as const;
 
 /**
  * Promo is the settings page's 引流 section beyond what Settings saves:

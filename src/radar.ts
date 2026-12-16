@@ -6,6 +6,7 @@ import { Radar } from "./mygo";
 import type { Model, RadarInfo, Report, Settings as RadarSettings, TagStat, TagStats, TopicView } from "./mygo";
 import { count, signed } from "./chart";
 import { esc } from "./util";
+import { collectWords, initWords, loadWords, wordsBody, wordsClick, wordsInput } from "./words";
 
 const PICKS = ["图文", "新闻", "日报"];
 
@@ -16,7 +17,7 @@ let host: Host = { toast: () => {}, render: () => {}, ask: async () => false };
 const s = {
   info: null as RadarInfo | null,
   reports: null as Report[] | null,
-  tab: "topics" as "topics" | "settings",
+  tab: "topics" as "topics" | "settings" | "words",
   form: "",
   query: "",
   hideDone: true,
@@ -44,6 +45,7 @@ const s = {
 
 export function initRadar(h: Host) {
   host = h;
+  initWords(h);
 }
 
 export async function loadRadar() {
@@ -56,8 +58,9 @@ export async function loadRadar() {
 // in-progress status changed on the topics list so the caller can patch
 // the status bar instead of redrawing the list mid-browse.
 export function takeRadar(info: RadarInfo): boolean {
-  const progressOnly = !!(s.info?.running && info.running && s.tab === "topics");
+  const progressOnly = !!(s.info?.running && info.running && (s.tab === "topics" || s.tab === "words"));
   collect();
+  collectWords();
   s.info = info;
   return progressOnly;
 }
@@ -103,12 +106,13 @@ export function topicsPage() {
   const r = s.info;
   const tabs = `<div class="kind-tabs inline">
       <button class="${s.tab === "topics" ? "active" : ""}" data-rtab="topics">选题</button>
-      <button class="${s.tab === "settings" ? "active" : ""}" data-rtab="settings">雷达设置</button></div>`;
+      <button class="${s.tab === "settings" ? "active" : ""}" data-rtab="settings">雷达设置</button>
+      <button class="${s.tab === "words" ? "active" : ""}" data-rtab="words" title="国内平台的违禁词、限流词：自己加、停用误报的、试一段文字">违禁词</button></div>`;
   const st = statusMarkup(r);
   const head = `<div class="view-head"><h2>选题</h2>${tabs}<span class="${st.cls}">${st.html}</span>
     <button data-ract="run" ${r?.running ? "disabled" : ""} title="读一遍全部信息源，让模型合并、打分新报道，约几分钟">立即抓取</button></div>`;
   if (!r) return `${head}<div class="view-body"><p class="muted">正在加载…</p></div>`;
-  return `${head}<div class="view-body">${s.tab === "settings" ? settingsBody() : topicsBody(r)}</div>`;
+  return `${head}<div class="view-body">${s.tab === "settings" ? settingsBody() : s.tab === "words" ? wordsBody() : topicsBody(r)}</div>`;
 }
 
 const outletCount = (t: TopicView) => new Set(t.reports.map((x) => x.source)).size;
@@ -586,11 +590,17 @@ export async function radarClick(target: HTMLElement): Promise<boolean> {
     return true;
   }
   try {
+    if (s.tab === "words" && (await wordsClick(target))) return true;
     if (d.ract === "toggle-tags") {
       s.tagsOpen = !s.tagsOpen;
     } else if (d.rtab) {
       collect();
-      s.tab = d.rtab as "topics" | "settings";
+      collectWords();
+      s.tab = d.rtab as typeof s.tab;
+      if (s.tab === "words") {
+        host.render();
+        await loadWords();
+      }
     } else if (d.rform !== undefined) {
       s.form = d.rform;
       s.shown = 20;
@@ -748,6 +758,7 @@ export async function radarClick(target: HTMLElement): Promise<boolean> {
 
 // radarInput handles the 选题 page's search and filter.
 export function radarInput(e: Event): boolean {
+  if (s.tab === "words" && wordsInput(e)) return true;
   const t = e.target as HTMLInputElement;
   if (t.id === "r-search") {
     s.query = t.value;

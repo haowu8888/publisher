@@ -12,6 +12,7 @@ import (
 	"publisher/internal/schedule"
 	"publisher/internal/stats"
 	"publisher/internal/store"
+	"publisher/internal/wording"
 
 	"github.com/egoist/mygo"
 )
@@ -30,6 +31,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// The user's own words platforms forbid, and the built-in ones turned
+	// off, for every check (wording.Check).
+	if err := wording.Configure(s.Settings().Wording); err != nil {
+		log.Println("wording:", err)
+	}
+	mygo.Bind(&Words{store: s})
 	b := browser.New(filepath.Join(dir, "chrome-profile"))
 	accounts := &Accounts{store: s, browser: b}
 	alert := &alerts{store: s}

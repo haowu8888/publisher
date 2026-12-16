@@ -1014,6 +1014,8 @@ func (x *Settings) Save(st store.Settings, openAtLogin bool) (SettingsInfo, erro
 	// The old push settings stay as they were; only their token is read,
 	// once, into the radar.
 	st.Radar = x.store.Settings().Radar
+	// The words are saved by Words.Save; this page's copy may be old.
+	st.Wording = x.store.Settings().Wording
 	ui, err := cleanUI(st.UI)
 	if err != nil {
 		return SettingsInfo{}, err
