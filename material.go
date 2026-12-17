@@ -133,6 +133,48 @@ func (r rules) siblingCover(p string) string {
 	return ""
 }
 
+// materialFiles lists the files on disk that make up m: its video or
+// article and what goes with it by name — a video's captions and notes
+// ("x.来源.md"), the cover beside it, an article's folder of pictures — and
+// its cover when it is in that folder. A cover or pictures picked from
+// elsewhere may serve others and are left out.
+func materialFiles(m store.Material, r rules) []string {
+	main := m.VideoPath
+	if main == "" {
+		main = m.ArticlePath
+	}
+	out := []string{}
+	if main == "" {
+		return out
+	}
+	stem := strings.TrimSuffix(main, filepath.Ext(main))
+	files := []string{main, r.siblingCover(main)}
+	if m.Kind == store.KindVideo {
+		files = append(files, r.captions(main)...)
+		prefix := filepath.Base(stem) + "."
+		entries, _ := os.ReadDir(filepath.Dir(main))
+		for _, e := range entries {
+			if n := e.Name(); e.Type().IsRegular() && strings.HasPrefix(n, prefix) && strings.EqualFold(filepath.Ext(n), ".md") && isNote(n) {
+				files = append(files, filepath.Join(filepath.Dir(main), n))
+			}
+		}
+	} else if info, err := os.Stat(stem); err == nil && info.IsDir() {
+		files = append(files, stem)
+	}
+	if m.CoverPath != "" && filepath.Dir(m.CoverPath) == stem {
+		files = append(files, m.CoverPath)
+	}
+	for _, f := range files {
+		if f == "" || slices.Contains(out, f) || strings.HasPrefix(f, stem+string(filepath.Separator)) && slices.Contains(out, stem) {
+			continue
+		}
+		if _, err := os.Stat(f); err == nil {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // articleImages returns the pictures in the folder beside the article at
 // p with its name, in natural order, and its cover: the one named
 // ImageCover, else the first.

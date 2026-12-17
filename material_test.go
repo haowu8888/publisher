@@ -194,3 +194,40 @@ func TestImportRules(t *testing.T) {
 		t.Errorf("video, name title = %+v", v)
 	}
 }
+
+// TestMaterialFiles takes what goes with a video or article by name, and
+// leaves another's files and a cover picked from elsewhere.
+func TestMaterialFiles(t *testing.T) {
+	dir := t.TempDir()
+	touch := func(names ...string) {
+		for _, n := range names {
+			p := filepath.Join(dir, n)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	touch("EP1.mp4", "EP1_caption.txt", "EP1.jpg", "EP1.来源.md", "EP10.mp4", "EP10.来源.md", "EP10.jpg", "封面.png",
+		"文章.md", "文章/1.png", "文章/2.png", "其他.md")
+	r := importRules(store.Import{})
+	rel := func(files []string) []string {
+		out := []string{}
+		for _, f := range files {
+			p, _ := filepath.Rel(dir, f)
+			out = append(out, filepath.ToSlash(p))
+		}
+		slices.Sort(out)
+		return out
+	}
+	video := store.Material{Kind: store.KindVideo, VideoPath: filepath.Join(dir, "EP1.mp4"), CoverPath: filepath.Join(dir, "封面.png")}
+	if got, want := rel(materialFiles(video, r)), []string{"EP1.jpg", "EP1.mp4", "EP1.来源.md", "EP1_caption.txt"}; !slices.Equal(got, want) {
+		t.Errorf("video files = %q, want %q", got, want)
+	}
+	article := store.Material{Kind: store.KindArticle, ArticlePath: filepath.Join(dir, "文章.md"), CoverPath: filepath.Join(dir, "文章", "1.png")}
+	if got, want := rel(materialFiles(article, r)), []string{"文章", "文章.md"}; !slices.Equal(got, want) {
+		t.Errorf("article files = %q, want %q", got, want)
+	}
+}

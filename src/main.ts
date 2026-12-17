@@ -421,6 +421,7 @@ function renderEditor(m: Material) {
     <div class="row">
       <button data-act="save">保存修改</button>
       <button class="danger" data-act="delete">删除素材</button>
+      <button class="danger" data-act="purge" title="从素材库移除，并把本地文件移到回收站">彻底删除</button>
     </div>
 
     <div class="section">
@@ -1907,6 +1908,23 @@ view.addEventListener("click", async (e) => {
       state.selected = "";
       refreshSchedule();
       return render();
+    case "purge": {
+      if (!sel) return;
+      const files = await attempt(() => Library.files(sel.id));
+      if (!files) return;
+      const msg = files.length
+        ? `「${sel.title}」会从素材库移除，下面 ${files.length} 个本地文件移到回收站（可以从回收站还原）。`
+        : `「${sel.title}」的本地文件已经不在了，只从素材库移除。`;
+      if (!(await ask(msg, { title: "彻底删除", ok: "彻底删除", danger: true, detail: files }))) return;
+      const failed = await attempt(() => Library.purge(sel.id));
+      if (!failed) return;
+      state.materials = state.materials.filter((m) => m.id !== sel.id);
+      state.selected = "";
+      if (failed.length) toast(`已从素材库移除，有 ${failed.length} 个文件没能移到回收站（可能正被占用）：${failed.join("、")}`, true);
+      else toast(files.length ? `已删除，${files.length} 个文件已移到回收站` : "已删除");
+      refreshSchedule();
+      return render();
+    }
     case "delete-all": {
       // The tab's materials the search shows, but those with a publish
       // under way, as Library.DeleteMany leaves them.

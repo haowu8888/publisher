@@ -795,6 +795,13 @@ export const Library = {
   deletePublished(): Promise<string[]> {
     return call("Library.DeletePublished");
   },
+  /**
+   * Files lists the files on disk that make up material id, which Purge
+   * moves to the Recycle Bin.
+   */
+  files(id: string): Promise<string[]> {
+    return call("Library.Files", id);
+  },
   /** Folders returns the folders the library syncs from. */
   folders(): Promise<FolderInfo[]> {
     return call("Library.Folders");
@@ -843,6 +850,14 @@ export const Library = {
    */
   pickImages(id: string): Promise<Material> {
     return call("Library.PickImages", id);
+  },
+  /**
+   * Purge removes a material as Delete does and moves its files, as Files
+   * lists them, to the Recycle Bin. It returns those it could not move; the
+   * material is gone even so.
+   */
+  purge(id: string): Promise<string[]> {
+    return call("Library.Purge", id);
   },
   /** RemoveFolder stops syncing from a folder; its materials stay. */
   removeFolder(dir: string): Promise<FolderInfo[]> {

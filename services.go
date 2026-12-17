@@ -414,6 +414,36 @@ func (l *Library) Reveal(id string) error {
 // task queued or running stays too.
 func (l *Library) Delete(id string) error { return l.store.DeleteMaterials(id) }
 
+// Files lists the files on disk that make up material id, which Purge
+// moves to the Recycle Bin.
+func (l *Library) Files(id string) ([]string, error) {
+	m, err := l.store.Material(id)
+	if err != nil {
+		return nil, err
+	}
+	return materialFiles(m, importRules(l.store.Settings().Import)), nil
+}
+
+// Purge removes a material as Delete does and moves its files, as Files
+// lists them, to the Recycle Bin. It returns those it could not move; the
+// material is gone even so.
+func (l *Library) Purge(id string) ([]string, error) {
+	files, err := l.Files(id)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.store.DeleteMaterials(id); err != nil {
+		return nil, err
+	}
+	failed := []string{}
+	for _, f := range files {
+		if err := trash(f); err != nil {
+			failed = append(failed, f)
+		}
+	}
+	return failed, nil
+}
+
 // Move puts the material id just before target in import order, or just
 // after it if after is set. The schedule publishes in this order.
 func (l *Library) Move(id, target string, after bool) error {
