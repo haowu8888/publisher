@@ -699,7 +699,8 @@ func statsNetease(ctx context.Context, b *browser.Browser, since time.Time) ([]s
 			}
 			if (!list.length || works.at(-1).time < since) break;
 		}
-		const fans = await waitText(/总粉丝\s*([\d,.]+万?)/);
+		// 首页卡片是数字在上、「总粉丝」在下，后面紧跟的是下一张卡片「总阅读」的数字
+		const fans = await waitText(/([\d,.]+万?)\s*总粉丝/);
 		return JSON.stringify({works, followers: fans == null ? -1 : num(fans)});
 	}`, since)
 }
