@@ -101,7 +101,7 @@ func publishJuejin(ctx context.Context, b *browser.Browser, j Job) error {
 	if err != nil {
 		return err
 	}
-	summary, err := find(page, `.publish-popup .summary textarea`, 5*time.Second)
+	summary, err := find(page, `.publish-popup [class*=summary] textarea`, 5*time.Second)
 	if err != nil {
 		return errors.New("未找到摘要输入框")
 	}
