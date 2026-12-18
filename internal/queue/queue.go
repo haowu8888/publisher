@@ -38,6 +38,9 @@ type Queue struct {
 	mu      sync.Mutex
 	running string
 	cancel  context.CancelFunc
+	// beforeRun runs before a round of tasks uses the browser, so background
+	// work sharing it (as stats collection) can stop and yield cleanly.
+	beforeRun func()
 	// afterRun runs once a round of tasks is done, before the browser
 	// that round opened is closed.
 	afterRun func()
@@ -67,6 +70,10 @@ func (q *Queue) allowed() error {
 	}
 	return q.gate()
 }
+
+// BeforeRun has fn run when pending tasks are about to start, before the
+// queue inspects or opens the browser. Call it before tasks run.
+func (q *Queue) BeforeRun(fn func()) { q.beforeRun = fn }
 
 // AfterRun has fn run after each round of tasks, while the browser they
 // used is still open, as to read the platforms' stats without opening it
@@ -179,6 +186,12 @@ func (q *Queue) poke() {
 
 func (q *Queue) loop() {
 	for range q.wake {
+		if _, ok := q.next(); !ok {
+			continue
+		}
+		if q.beforeRun != nil {
+			q.beforeRun()
+		}
 		// A browser opened only for tasks that submit themselves, as the
 		// schedule's, is closed again once they are done: nobody is
 		// watching it. One already open, with a review task left to

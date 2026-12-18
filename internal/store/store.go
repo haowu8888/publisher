@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"publisher/internal/fileutil"
 	"publisher/internal/wording"
 )
 
@@ -330,9 +332,10 @@ var ErrMaterialBusy = errors.New("素材还有排队或进行中的发布任务�
 
 // Store is safe for concurrent use.
 type Store struct {
-	mu   sync.Mutex
-	path string
-	d    data
+	mu       sync.Mutex
+	path     string
+	d        data
+	imported map[string]struct{}
 	// restored is when the backup that Open fell back on was made.
 	restored time.Time
 }
@@ -343,7 +346,7 @@ type Store struct {
 // what was published since, so the schedule is turned off with it: see
 // Restored.
 func Open(path string) (*Store, error) {
-	s := &Store{path: path}
+	s := &Store{path: path, imported: map[string]struct{}{}}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -403,6 +406,9 @@ func Open(path string) (*Store, error) {
 			t.Title, t.Kind = s.d.Materials[j].Title, s.d.Materials[j].Kind
 		}
 	}
+	for _, k := range s.d.Imported {
+		s.imported[k] = struct{}{}
+	}
 	// Data from before Imported was kept has it only in materials.
 	for _, m := range s.d.Materials {
 		s.markImported(m)
@@ -419,14 +425,7 @@ func (s *Store) save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return err
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return fileutil.WriteAtomic(s.path, b, 0o644)
 }
 
 // NewID returns a random id.
@@ -555,12 +554,30 @@ func (s *Store) hasFile(path string) bool {
 func (s *Store) Imported(path string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Contains(s.d.Imported, fileKey(path))
+	_, ok := s.imported[fileKey(path)]
+	return ok
+}
+
+// ImportedSet returns a snapshot function reporting whether a file path was
+// ever imported, acquiring the store lock only once for a directory scan.
+func (s *Store) ImportedSet() func(path string) bool {
+	s.mu.Lock()
+	set := maps.Clone(s.imported)
+	s.mu.Unlock()
+	return func(path string) bool {
+		_, ok := set[fileKey(path)]
+		return ok
+	}
 }
 
 func (s *Store) markImported(m Material) {
 	for _, p := range []string{m.VideoPath, m.ArticlePath} {
-		if k := fileKey(p); p != "" && !slices.Contains(s.d.Imported, k) {
+		if p == "" {
+			continue
+		}
+		k := fileKey(p)
+		if _, ok := s.imported[k]; !ok {
+			s.imported[k] = struct{}{}
 			s.d.Imported = append(s.d.Imported, k)
 		}
 	}
@@ -613,8 +630,11 @@ func (s *Store) DeleteMaterials(ids ...string) error {
 		// Syncing brings back a material deleted before it went out
 		// anywhere, but not one published.
 		if len(m.Published) == 0 {
+			vk, ak := fileKey(m.VideoPath), fileKey(m.ArticlePath)
+			delete(s.imported, vk)
+			delete(s.imported, ak)
 			s.d.Imported = slices.DeleteFunc(s.d.Imported, func(k string) bool {
-				return k == fileKey(m.VideoPath) || k == fileKey(m.ArticlePath)
+				return k == vk || k == ak
 			})
 		}
 		return true
@@ -784,7 +804,9 @@ func (s *Store) NextPromoTurn() int {
 	defer s.mu.Unlock()
 	t := s.d.PromoTurn
 	s.d.PromoTurn++
-	s.save()
+	if err := s.save(); err != nil {
+		log.Println("store:", err)
+	}
 	return t
 }
 

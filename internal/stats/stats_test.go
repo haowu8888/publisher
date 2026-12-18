@@ -99,4 +99,59 @@ func TestDailyGains(t *testing.T) {
 	if !reopened.LastFull().Equal(at) {
 		t.Fatalf("LastFull = %v, want %v", reopened.LastFull(), at)
 	}
+	if !reopened.Data().LastFull.Equal(at) {
+		t.Fatalf("Data().LastFull = %v, want %v", reopened.Data().LastFull, at)
+	}
 }
+
+func TestPruneExpiredStats(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "stats.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 5, 1, 10, 0, 0, 0, time.Local)
+	ancient := Work{ID: "ancient", PublishedAt: t0, Metrics: Metrics{Views: 100}}
+	if err := s.Record("p", []Work{ancient}, 50, t0, nil); err != nil {
+		t.Fatal(err)
+	}
+	ancient.Metrics.Views = 150
+	if err := s.Record("p", []Work{ancient}, 55, t0.Add(2*time.Hour), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 100 days later: ancient is still within KeepDays (180), but its May gain (>40d) is pruned
+	// even though ancient is no longer returned in the recent read list.
+	t1 := t0.AddDate(0, 0, 100)
+	mid := Work{ID: "mid", PublishedAt: t1.Add(-time.Hour), Metrics: Metrics{Views: 20}}
+	if err := s.Record("p", []Work{mid}, 80, t1, nil); err != nil {
+		t.Fatal(err)
+	}
+	d := s.Data()
+	if d.Works["p/ancient"] == nil {
+		t.Fatal("100-day work pruned early")
+	}
+	if len(d.Works["p/ancient"].Gains) != 0 {
+		t.Fatalf("stale gains remained on unread work: %v", d.Works["p/ancient"].Gains)
+	}
+
+	// 200 days after t0: ancient work, May daily gain and May followers are pruned.
+	t2 := t0.AddDate(0, 0, 200)
+	recent := Work{ID: "recent", PublishedAt: t2.Add(-time.Hour), Metrics: Metrics{Views: 30}}
+	if err := s.Record("p", []Work{recent}, 100, t2, nil); err != nil {
+		t.Fatal(err)
+	}
+	d = s.Data()
+	if d.Works["p/ancient"] != nil {
+		t.Fatal("200-day work was not pruned")
+	}
+	if d.Works["p/mid"] == nil || d.Works["p/recent"] == nil {
+		t.Fatal("recent works were pruned")
+	}
+	if _, ok := d.Daily["p"][t0.Format(time.DateOnly)]; ok {
+		t.Fatal("200-day daily entry was not pruned")
+	}
+	if _, ok := d.Followers["p"][t0.Format(time.DateOnly)]; ok {
+		t.Fatal("200-day follower entry was not pruned")
+	}
+}
+

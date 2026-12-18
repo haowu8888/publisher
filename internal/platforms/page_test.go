@@ -28,7 +28,7 @@ func TestOpenFormAnswersDialogs(t *testing.T) {
 	if err := os.WriteFile(page, []byte(html), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	b := browser.New(filepath.Join(dir, "profile"))
+	b := browser.NewHeadless(filepath.Join(dir, "profile"))
 	defer b.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -77,7 +77,7 @@ func TestUploadFailureAndFinish(t *testing.T) {
 	if err := os.WriteFile(file, []byte(html), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	b := browser.New(filepath.Join(dir, "profile"))
+	b := browser.NewHeadless(filepath.Join(dir, "profile"))
 	defer b.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

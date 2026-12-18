@@ -65,16 +65,21 @@ func (r *Radar) Handler(onChange, onShow func()) http.Handler {
 		json.NewEncoder(w).Encode(v)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if !allowedPeer(req) {
+			send(w, http.StatusForbidden, map[string]string{"error": "只允许本机或本机容器访问"})
+			return
+		}
 		if req.URL.Path == "/health" {
 			send(w, 200, map[string]bool{"ok": true})
 			return
 		}
 		// The radar had a web page before it moved into the app; links to it
 		// (the toolbox's reminder, until it is restarted) now bring up the
-		// app's 选题 page. Only from this machine.
+		// app's 选题 page. Only from a direct top-level navigation on this
+		// machine (not subresource embeds like <img> from arbitrary websites).
 		if req.URL.Path == "/" && req.Method == http.MethodGet {
-			host, _, _ := net.SplitHostPort(req.RemoteAddr)
-			if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() || req.Header.Get("X-Forwarded-For") != "" {
+			dest := req.Header.Get("Sec-Fetch-Dest")
+			if !isLoopbackPeer(req.RemoteAddr) || req.Header.Get("X-Forwarded-For") != "" || (dest != "" && dest != "document") {
 				send(w, 404, map[string]string{"error": "没有这个页面"})
 				return
 			}
@@ -142,4 +147,62 @@ func (r *Radar) Handler(onChange, onShow func()) http.Handler {
 			send(w, 404, map[string]string{"error": "没有这个接口"})
 		}
 	})
+}
+
+var containerNets = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, cidr := range []string{"172.16.0.0/12", "192.168.65.0/24"} {
+		_, n, _ := net.ParseCIDR(cidr)
+		out = append(out, n)
+	}
+	return out
+}()
+
+func isLoopbackPeer(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// allowedPeer restricts the radar HTTP server (:14180) to loopback, this
+// host's own interface addresses (for Docker Desktop's host.docker.internal
+// proxy on Windows), and local Docker/WSL virtual networks, while rejecting
+// cross-origin browser requests and other LAN/Tailscale peers.
+func allowedPeer(req *http.Request) bool {
+	if req.Header.Get("Origin") != "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(req.RemoteAddr)
+	if err != nil {
+		host = req.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	for _, n := range containerNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		var local net.IP
+		switch v := a.(type) {
+		case *net.IPNet:
+			local = v.IP
+		case *net.IPAddr:
+			local = v.IP
+		}
+		if local != nil && local.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }

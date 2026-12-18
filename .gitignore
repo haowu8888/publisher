@@ -4,4 +4,6 @@ node_modules/
 /.mygo/
 mygo_windows_*.syso
 /.dev/*.png
+/.dev/*.log
+/.dev/tmp/
 /.dev/_*

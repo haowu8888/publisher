@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 // Browser launches Chrome on first use and again after the user closes it.
 type Browser struct {
 	profileDir string
+	headless   bool
 
 	mu sync.Mutex
 	b  *rod.Browser
@@ -31,6 +33,12 @@ type Browser struct {
 // New returns a Browser that keeps its profile in profileDir.
 func New(profileDir string) *Browser {
 	return &Browser{profileDir: profileDir}
+}
+
+// NewHeadless returns a headless Browser for automated tests where no desktop
+// session is guaranteed.
+func NewHeadless(profileDir string) *Browser {
+	return &Browser{profileDir: profileDir, headless: true}
 }
 
 // Get returns the running browser, launching it if needed.
@@ -53,16 +61,29 @@ func (x *Browser) Get() (*rod.Browser, error) {
 	if !ok {
 		return nil, errors.New("未找到 Chrome 或 Edge，请先安装 Chrome")
 	}
+	port := freePort()
 	l := launcher.New().
 		Bin(bin).
 		UserDataDir(x.profileDir).
-		Headless(false).
 		Leakless(false).
 		Delete("enable-automation").
 		Delete("no-startup-window").
-		Set("disable-blink-features", "AutomationControlled").
-		Set("start-maximized")
+		Set("disable-blink-features", "AutomationControlled")
+	if port > 0 {
+		l = l.RemoteDebuggingPort(port)
+	}
+	if x.headless {
+		l = l.HeadlessNew(true)
+	} else {
+		l = l.Headless(false).Set("start-maximized")
+	}
 	u, err := l.Launch()
+	if err != nil && port > 0 {
+		// On Windows, Chrome may re-exec into a child process and close the
+		// initial stderr pipe before printing the WebSocket URL, while the
+		// child listens on the requested debugging port.
+		u, err = waitDebugURL(port, 5*time.Second, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +94,27 @@ func (x *Browser) Get() (*rod.Browser, error) {
 	}
 	x.b, x.l = b, l
 	return b, nil
+}
+
+func freePort() int {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func waitDebugURL(port int, timeout time.Duration, launchErr error) (string, error) {
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if u, err := launcher.ResolveURL(addr); err == nil && u != "" {
+			return u, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return "", launchErr
 }
 
 // reconnect connects to a Chrome already running with the profile, which
@@ -195,6 +237,7 @@ func (x *Browser) Close() {
 }
 
 func (x *Browser) closeLocked() {
+	had := x.b != nil || x.l != nil
 	if x.b != nil {
 		x.b.Timeout(5 * time.Second).Close()
 		x.b = nil
@@ -202,5 +245,26 @@ func (x *Browser) closeLocked() {
 	if x.l != nil {
 		x.l.Kill()
 		x.l = nil
+	}
+	if had && x.headless {
+		x.waitProfileReleased()
+	}
+}
+
+// waitProfileReleased waits briefly for Chrome's helper processes on Windows
+// to release SQLite files in profileDir before test TempDir cleanup runs.
+func (x *Browser) waitProfileReleased() {
+	db := filepath.Join(x.profileDir, "Default", "Account Web Data")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		f, err := os.OpenFile(db, os.O_RDWR, 0)
+		if errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if err == nil {
+			f.Close()
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

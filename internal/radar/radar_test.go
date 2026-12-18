@@ -321,6 +321,33 @@ func TestHandler(t *testing.T) {
 	if do("POST", "/api/topics/1", "tok", `{"status":"what"}`).StatusCode != 400 || do("POST", "/api/topics/7", "tok", `{"status":"done"}`).StatusCode != 404 {
 		t.Fatal("bad marks")
 	}
+
+	// Non-local LAN/Tailscale peers, cross-origin browser requests and
+	// subresource drive-by embeds on / are rejected; Docker/WSL peers pass.
+	h := r.Handler(func() {}, func() { shown = true })
+	callRaw := func(remote, path string, hdr map[string]string) int {
+		req := httptest.NewRequest("GET", path, nil)
+		req.RemoteAddr = remote
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := callRaw("198.51.100.25:54321", "/health", nil); code != http.StatusForbidden {
+		t.Fatalf("external peer got %d, want 403", code)
+	}
+	if code := callRaw("127.0.0.1:54321", "/health", map[string]string{"Origin": "https://evil.example"}); code != http.StatusForbidden {
+		t.Fatalf("cross-origin request got %d, want 403", code)
+	}
+	if code := callRaw("172.21.192.10:54321", "/api/topics", map[string]string{"Authorization": "Bearer tok"}); code != http.StatusOK {
+		t.Fatalf("container peer got %d, want 200", code)
+	}
+	shown = false
+	if code := callRaw("127.0.0.1:54321", "/", map[string]string{"Sec-Fetch-Dest": "image"}); code != http.StatusNotFound || shown {
+		t.Fatalf("subresource GET / got %d (shown=%v), want 404", code, shown)
+	}
 }
 
 func TestWeekReport(t *testing.T) {

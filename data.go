@@ -19,9 +19,20 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// StatsUpdated is sent when a read of the platforms' stats starts and when
-// it ends.
+// StatsUpdated is sent when a read of the platforms' stats ends with full data.
 var StatsUpdated = mygo.NewEvent[StatsInfo]("statsUpdated")
+
+// StatsProgressInfo is the lightweight progress update while stats are read.
+type StatsProgressInfo struct {
+	Running  bool           `json:"running"`
+	Platform string         `json:"platform,omitempty"`
+	Active   []string       `json:"active,omitempty"`
+	Updated  *PlatformStats `json:"updated,omitempty"`
+}
+
+// StatsProgress is sent as platforms start and finish during a stats read,
+// avoiding cloning and regrouping all works on every platform step.
+var StatsProgress = mygo.NewEvent[StatsProgressInfo]("statsProgress")
 
 const (
 	// statsSince is how far back each full read goes: the oldest age a
@@ -57,6 +68,7 @@ type Data struct {
 	active    []string
 	activeIDs []string
 	cancel    context.CancelFunc
+	done      chan struct{}
 	// onRead hears of each read's end, for the radar to judge topics by
 	// the works' latest numbers.
 	onRead func()
@@ -351,15 +363,16 @@ func (d *Data) launch(list []*platforms.Platform, lookback time.Duration, full b
 	if d.tasksBusy() {
 		return errors.New("当前有发布任务正在进行，请等任务跑完再读取数据")
 	}
-	ctx, cancel, ok := d.start()
+	ctx, cancel, done, ok := d.start()
 	if !ok {
 		return errors.New("正在读取数据，请稍候")
 	}
 	go func() {
+		defer close(done)
 		defer cancel()
 		opened := !d.browser.Running()
 		d.collect(ctx, list, lookback)
-		if full && ctx.Err() == nil {
+		if full && ctx.Err() == nil && !d.tasksBusy() {
 			d.stats.MarkFull(time.Now())
 		}
 		// Close a browser opened only for this, unless tasks came along
@@ -378,10 +391,11 @@ func (d *Data) afterTasks() {
 	if d.store.Settings().NoStats || time.Since(d.stats.LastRun()) < statsEvery {
 		return
 	}
-	ctx, cancel, ok := d.start()
+	ctx, cancel, done, ok := d.start()
 	if !ok {
 		return
 	}
+	defer close(done)
 	defer cancel()
 	full := time.Since(d.stats.LastFull()) >= statsDaily
 	lookback := statsQuickSince
@@ -389,7 +403,7 @@ func (d *Data) afterTasks() {
 		lookback = statsSince
 	}
 	d.collect(ctx, allStatsPlatforms(), lookback)
-	if full && ctx.Err() == nil {
+	if full && ctx.Err() == nil && !d.tasksBusy() {
 		d.stats.MarkFull(time.Now())
 	}
 }
@@ -416,32 +430,61 @@ func (d *Data) tasksBusy() bool {
 	})
 }
 
+// yieldToTasks cancels any active background stats read and waits for it to
+// leave the shared browser alone before publish tasks start.
+func (d *Data) yieldToTasks() {
+	d.mu.Lock()
+	cancel, done := d.cancel, d.done
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
 // start marks a read as running, unless one is.
-func (d *Data) start() (context.Context, context.CancelFunc, bool) {
+func (d *Data) start() (context.Context, context.CancelFunc, chan struct{}, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.running {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d.running, d.cancel = true, cancel
-	return ctx, cancel, true
+	done := make(chan struct{})
+	d.running, d.cancel, d.done = true, cancel, done
+	return ctx, cancel, done, true
 }
 
-func (d *Data) markActive(id, name string, on bool) {
+func (d *Data) platformStatsSummary(p *platforms.Platform) *PlatformStats {
+	run, followers := d.stats.PlatformSummary(p.ID)
+	ps := PlatformStats{ID: p.ID, Name: p.Name, Run: run, Followers: make([]DayCount, 0, len(followers))}
+	for date, n := range followers {
+		ps.Followers = append(ps.Followers, DayCount{date, n})
+	}
+	slices.SortFunc(ps.Followers, func(a, b DayCount) int { return strings.Compare(a.Date, b.Date) })
+	return &ps
+}
+
+func (d *Data) markActive(p *platforms.Platform, on bool) {
 	d.mu.Lock()
 	if on {
-		if !slices.Contains(d.activeIDs, id) {
-			d.activeIDs = append(d.activeIDs, id)
-			d.active = append(d.active, name)
+		if !slices.Contains(d.activeIDs, p.ID) {
+			d.activeIDs = append(d.activeIDs, p.ID)
+			d.active = append(d.active, p.Name)
 		}
 	} else {
-		d.activeIDs = slices.DeleteFunc(d.activeIDs, func(x string) bool { return x == id })
-		d.active = slices.DeleteFunc(d.active, func(x string) bool { return x == name })
+		d.activeIDs = slices.DeleteFunc(d.activeIDs, func(x string) bool { return x == p.ID })
+		d.active = slices.DeleteFunc(d.active, func(x string) bool { return x == p.Name })
 	}
 	d.platform = strings.Join(d.active, "、")
+	prog := StatsProgressInfo{Running: d.running, Platform: d.platform, Active: slices.Clone(d.activeIDs)}
 	d.mu.Unlock()
-	StatsUpdated.Broadcast(d.Info())
+	if !on {
+		prog.Updated = d.platformStatsSummary(p)
+	}
+	StatsProgress.Broadcast(prog)
 }
 
 // isSerialStats reports whether p uses network capture / pagination clicks
@@ -455,7 +498,7 @@ func isSerialStats(id string) bool {
 func (d *Data) collect(ctx context.Context, list []*platforms.Platform, lookback time.Duration) {
 	defer func() {
 		d.mu.Lock()
-		d.running, d.platform, d.active, d.activeIDs, d.cancel = false, "", nil, nil, nil
+		d.running, d.platform, d.active, d.activeIDs, d.cancel, d.done = false, "", nil, nil, nil, nil
 		d.mu.Unlock()
 		StatsUpdated.Broadcast(d.Info())
 		if d.onRead != nil {
@@ -465,6 +508,7 @@ func (d *Data) collect(ctx context.Context, list []*platforms.Platform, lookback
 	if len(list) == 0 {
 		return
 	}
+	StatsProgress.Broadcast(StatsProgressInfo{Running: true})
 	since := time.Now().Add(-lookback)
 	ch := make(chan *platforms.Platform, len(list))
 	for _, p := range list {
@@ -480,14 +524,14 @@ func (d *Data) collect(ctx context.Context, list []*platforms.Platform, lookback
 		go func() {
 			defer wg.Done()
 			for p := range ch {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || d.tasksBusy() {
 					return
 				}
-				d.markActive(p.ID, p.Name, true)
+				d.markActive(p, true)
 				var err error
 				if isSerialStats(p.ID) {
 					captureMu.Lock()
-					if ctx.Err() == nil {
+					if ctx.Err() == nil && !d.tasksBusy() {
 						err = d.collectOne(ctx, p, since)
 					}
 					captureMu.Unlock()
@@ -498,7 +542,7 @@ func (d *Data) collect(ctx context.Context, list []*platforms.Platform, lookback
 					log.Printf("stats %s: %v", p.ID, err)
 					d.stats.Failed(p.ID, err, time.Now())
 				}
-				d.markActive(p.ID, p.Name, false)
+				d.markActive(p, false)
 			}
 		}()
 	}

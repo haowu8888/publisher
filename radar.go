@@ -16,9 +16,21 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// RadarUpdated is sent when the topics change: a run starts or ends, a
-// topic is marked, the settings are saved.
+// RadarUpdated is sent when the topics change: a run ends, a topic is marked,
+// or the settings are saved.
 var RadarUpdated = mygo.NewEvent[RadarInfo]("radarUpdated")
+
+// RadarProgressInfo is the lightweight status of an active radar run.
+type RadarProgressInfo struct {
+	Running  bool      `json:"running"`
+	Progress string    `json:"progress,omitempty"`
+	Started  time.Time `json:"started,omitzero"`
+	Detail   []string  `json:"detail,omitempty"`
+}
+
+// RadarProgress is sent during a radar run so the page updates its status bar
+// without rebuilding every topic view and tag table on each source step.
+var RadarProgress = mygo.NewEvent[RadarProgressInfo]("radarProgress")
 
 // ShowView asks the page to show a view, as the toolbox's reminder asks
 // for 选题.
@@ -66,7 +78,7 @@ func newRadar(path string, data *Data, s *store.Store) (*Radar, error) {
 		return nil, err
 	}
 	x := &Radar{r: r, data: data, store: s}
-	r.OnProgress = x.changed
+	r.OnProgress = x.progressChanged
 	// How each tag's works played comes from the stats, made again after
 	// each read.
 	r.Works = data.works
@@ -78,7 +90,7 @@ func newRadar(path string, data *Data, s *store.Store) (*Radar, error) {
 	go func() {
 		for range time.Tick(10 * time.Second) {
 			if r.Running() {
-				x.changed()
+				x.progressChanged()
 			}
 		}
 	}()
@@ -107,6 +119,16 @@ func (x *Radar) Info() RadarInfo {
 }
 
 func (x *Radar) changed() { RadarUpdated.Broadcast(x.Info()) }
+
+func (x *Radar) progressChanged() {
+	progress, started, detail := x.r.Progress(time.Now())
+	RadarProgress.Broadcast(RadarProgressInfo{
+		Running:  x.r.Running(),
+		Progress: progress,
+		Started:  started,
+		Detail:   detail,
+	})
+}
 
 // Mark sets a topic's status: picked (with the form to make it in: 图文,
 // 新闻, 日报 or 解说), done, dismissed, or open again.
@@ -166,7 +188,7 @@ func (x *Radar) Run() error {
 	}()
 	// Let the page see it running.
 	time.Sleep(100 * time.Millisecond)
-	x.changed()
+	x.progressChanged()
 	return nil
 }
 

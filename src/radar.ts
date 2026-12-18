@@ -3,7 +3,7 @@
 // radar's settings: models, weights, times, prompts, sources) and the 周报
 // page. main.ts draws them into its view and passes clicks and inputs on.
 import { Radar } from "./mygo";
-import type { Model, RadarInfo, Report, Settings as RadarSettings, TagStat, TagStats, TopicView } from "./mygo";
+import type { Model, RadarInfo, RadarProgressInfo, Report, Settings as RadarSettings, TagStat, TagStats, TopicView } from "./mygo";
 import { count, signed } from "./chart";
 import { esc } from "./util";
 import { collectWords, initWords, loadWords, wordsBody, wordsClick, wordsInput } from "./words";
@@ -65,12 +65,23 @@ export function takeRadar(info: RadarInfo): boolean {
   return progressOnly;
 }
 
+export function takeRadarProgress(p: RadarProgressInfo): boolean {
+  if (!s.info) return false;
+  s.info.running = p.running;
+  s.info.progress = p.progress;
+  s.info.started = p.started;
+  s.info.detail = p.detail;
+  return updateRadarStatus();
+}
+
 export function updateRadarStatus(): boolean {
   const el = document.querySelector<HTMLElement>("#view .view-head .r-status");
   if (!el) return false;
   const st = statusMarkup(s.info);
   el.className = st.cls;
   el.innerHTML = st.html;
+  const btn = document.querySelector<HTMLButtonElement>('#view .view-head button[data-ract="run"]');
+  if (btn) btn.disabled = !!s.info?.running;
   return true;
 }
 

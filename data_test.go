@@ -73,3 +73,27 @@ func TestFailedStatsPlatforms(t *testing.T) {
 		t.Fatalf("got %d failed, want 2", len(got))
 	}
 }
+
+func TestYieldToTasks(t *testing.T) {
+	d := &Data{}
+	ctx, cancel, done, ok := d.start()
+	if !ok {
+		t.Fatal("start refused")
+	}
+	go func() {
+		<-ctx.Done()
+		cancel()
+		d.mu.Lock()
+		d.running, d.cancel, d.done = false, nil, nil
+		d.mu.Unlock()
+		close(done)
+	}()
+	d.yieldToTasks()
+	if ctx.Err() == nil {
+		t.Fatal("collection context not canceled")
+	}
+	if d.running {
+		t.Fatal("still running after yieldToTasks finished")
+	}
+}
+

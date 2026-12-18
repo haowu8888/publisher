@@ -4,10 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
+
+	"publisher/internal/fileutil"
 )
 
 // StoredItem is a story read, by its canonical link.
@@ -176,12 +177,5 @@ func (st *store) save(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(st.path), 0o755); err != nil {
-		return err
-	}
-	tmp := st.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, st.path)
+	return fileutil.WriteAtomic(st.path, data, 0o600)
 }

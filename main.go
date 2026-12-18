@@ -70,8 +70,9 @@ func main() {
 	}
 	data := &Data{store: s, stats: st, browser: b, accounts: accounts}
 	mygo.Bind(data)
-	// The schedule's tasks leave the browser open for a moment: read the
-	// stats then, rather than open it again.
+	// A publish round takes priority over background stats reads on the shared
+	// browser; once the round finishes, read stats before closing it.
+	q.BeforeRun(data.yieldToTasks)
 	q.AfterRun(data.afterTasks)
 	go data.rematch()
 	go data.watch()

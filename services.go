@@ -243,6 +243,7 @@ func (l *Library) newFiles(dir string, quiet time.Duration) ([]string, error) {
 		return nil, fmt.Errorf("读取同步文件夹失败：%w", err)
 	}
 	r := importRules(l.store.Settings().Import)
+	imported := l.store.ImportedSet()
 	extOf := func(name string) string { return strings.ToLower(strings.TrimPrefix(filepath.Ext(name), ".")) }
 	hasVideos := slices.ContainsFunc(entries, func(e os.DirEntry) bool { return slices.Contains(videoExts, extOf(e.Name())) })
 	var videos, articles []string
@@ -250,7 +251,7 @@ func (l *Library) newFiles(dir string, quiet time.Duration) ([]string, error) {
 	for _, e := range entries {
 		ext := extOf(e.Name())
 		p := filepath.Join(dir, e.Name())
-		if !e.Type().IsRegular() || l.store.Imported(p) || (quiet > 0 && fresh(p, quiet, r)) {
+		if !e.Type().IsRegular() || imported(p) || (quiet > 0 && fresh(p, quiet, r)) {
 			continue
 		}
 		isVideo := slices.Contains(videoExts, ext)

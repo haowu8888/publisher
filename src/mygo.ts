@@ -299,6 +299,14 @@ export interface RadarInfo {
   browser: boolean;
 }
 
+/** RadarProgressInfo is the lightweight status of an active radar run. */
+export interface RadarProgressInfo {
+  running: boolean;
+  progress?: string;
+  started?: string;
+  detail?: string[];
+}
+
 export interface Report {
   week: string;
   createdAt: string;
@@ -439,6 +447,14 @@ export interface StatsInfo {
   auto: boolean;
   /** Daily are the platforms' gains by local date, of the last 30 days. */
   daily: Record<string, Record<string, Gain>>;
+}
+
+/** StatsProgressInfo is the lightweight progress update while stats are read. */
+export interface StatsProgressInfo {
+  running: boolean;
+  platform?: string;
+  active?: string[];
+  updated?: PlatformStats;
 }
 
 export type Status = string;
@@ -1153,18 +1169,25 @@ export const Scheduler = {
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
-  /**
-   * StatsUpdated is sent when a read of the platforms' stats starts and when
-   * it ends.
-   */
+  /** StatsUpdated is sent when a read of the platforms' stats ends with full data. */
   statsUpdated: event<StatsInfo>("statsUpdated"),
+  /**
+   * StatsProgress is sent as platforms start and finish during a stats read,
+   * avoiding cloning and regrouping all works on every platform step.
+   */
+  statsProgress: event<StatsProgressInfo>("statsProgress"),
   /** LicenseChanged is broadcast whenever the license state changes. */
   licenseChanged: event<LicenseInfo>("licenseChanged"),
   /**
-   * RadarUpdated is sent when the topics change: a run starts or ends, a
-   * topic is marked, the settings are saved.
+   * RadarUpdated is sent when the topics change: a run ends, a topic is marked,
+   * or the settings are saved.
    */
   radarUpdated: event<RadarInfo>("radarUpdated"),
+  /**
+   * RadarProgress is sent during a radar run so the page updates its status bar
+   * without rebuilding every topic view and tag table on each source step.
+   */
+  radarProgress: event<RadarProgressInfo>("radarProgress"),
   /**
    * ShowView asks the page to show a view, as the toolbox's reminder asks
    * for 选题.

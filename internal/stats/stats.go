@@ -10,10 +10,11 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
+
+	"publisher/internal/fileutil"
 )
 
 // Metrics are a work's counts at one time. A platform that shows no such
@@ -63,6 +64,10 @@ type Gain struct {
 
 // GainDays is how long a work keeps its gains by day.
 const GainDays = 40
+
+// KeepDays is how long works, daily gains and follower history are kept:
+// past the 60-day stats table and the radar's 120-day tag window.
+const KeepDays = 180
 
 // freshAge is how young a work first read may be for all its counts to
 // count as gained; an older one first read (as when the stats began) only
@@ -207,11 +212,6 @@ func (s *Store) Record(platform string, works []Work, followers int64, now time.
 			}
 			w.Gains[today] += g.Views
 		}
-		for d := range w.Gains {
-			if t, err := time.ParseInLocation(time.DateOnly, d, now.Location()); err == nil && now.Sub(t) > GainDays*day {
-				delete(w.Gains, d)
-			}
-		}
 		if w.MaterialID == "" && match != nil {
 			w.MaterialID = match(w)
 		}
@@ -238,10 +238,11 @@ func (s *Store) Record(platform string, works []Work, followers int64, now time.
 		if s.d.Followers[platform] == nil {
 			s.d.Followers[platform] = map[string]int64{}
 		}
-		s.d.Followers[platform][now.Format(time.DateOnly)] = followers
+		s.d.Followers[platform][today] = followers
 	}
 	s.d.Runs[platform] = Run{At: now, Works: len(list)}
 	s.d.LastRun = now
+	s.prune(now)
 	return s.save()
 }
 
@@ -284,6 +285,7 @@ func (s *Store) Data() Data {
 		Followers: make(map[string]map[string]int64, len(s.d.Followers)),
 		Runs:      maps.Clone(s.d.Runs),
 		LastRun:   s.d.LastRun,
+		LastFull:  s.d.LastFull,
 	}
 	for k, w := range s.d.Works {
 		c := *w
@@ -299,6 +301,57 @@ func (s *Store) Data() Data {
 		d.Followers[p] = maps.Clone(f)
 	}
 	return d
+}
+
+// PlatformSummary returns one platform's run record and follower counts
+// without cloning every work and daily map.
+func (s *Store) PlatformSummary(id string) (Run, map[string]int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.d.Runs[id], maps.Clone(s.d.Followers[id])
+}
+
+func (s *Store) prune(now time.Time) {
+	if now.IsZero() {
+		return
+	}
+	gainCut := now.AddDate(0, 0, -GainDays).Format(time.DateOnly)
+	keepCut := now.AddDate(0, 0, -KeepDays).Format(time.DateOnly)
+	workCut := now.Add(-KeepDays * day)
+	for k, w := range s.d.Works {
+		if !w.PublishedAt.IsZero() && w.PublishedAt.Before(workCut) {
+			delete(s.d.Works, k)
+			continue
+		}
+		for d := range w.Gains {
+			if d < gainCut {
+				delete(w.Gains, d)
+			}
+		}
+		if len(w.Gains) == 0 {
+			w.Gains = nil
+		}
+	}
+	for p, days := range s.d.Daily {
+		for d := range days {
+			if d < keepCut {
+				delete(days, d)
+			}
+		}
+		if len(days) == 0 {
+			delete(s.d.Daily, p)
+		}
+	}
+	for p, days := range s.d.Followers {
+		for d := range days {
+			if d < keepCut {
+				delete(days, d)
+			}
+		}
+		if len(days) == 0 {
+			delete(s.d.Followers, p)
+		}
+	}
 }
 
 // LastRun is when stats were last read.
@@ -335,12 +388,5 @@ func (s *Store) save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return err
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return fileutil.WriteAtomic(s.path, data, 0o644)
 }
