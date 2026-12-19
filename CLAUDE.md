@@ -125,7 +125,7 @@
 
 - Go 1.27+（宿主机装在 `%LOCALAPPDATA%\Programs\go`）、Bun、WebView2
 - `bun install`，然后用 `bun run dev`（热重载）或 `bun run build -- -platform windows/amd64` 构建，产物在 `build/windows-amd64/`（exe 和 NSIS 安装包）
-- 改完代码后直接停掉旧 `Publisher.exe`、重新构建并用 `.dev/launch.cmd` 重启应用
+- 改完代码后直接按完整收尾流程执行（见 `AGENTS.md`）：检查 `data.json` 无 `pending`/`running` 任务后停旧 `Publisher.exe` → `bun run build -- -platform windows/amd64` → 通过计划任务 `schtasks /Run /TN PublisherDev` 重启（不要直接 `cmd /c .dev\launch.cmd`，命令退出会杀子进程）并确认存活 → `git commit` + `git push` → 用 `agent-browser-cli` 在已登录的 Flow（`https://flow.haowu.fun/#/pipelines`）触发 `publisher` 流水线并监控至成功
 - 容器里的 bun 比宿主机新，生成的 `bun.lock` 宿主机读不了：依赖只在宿主机安装
 - 容器内检查：`go vet ./...`；交叉编译用 `CGO_ENABLED=0 GOOS=windows go build -o /dev/null .`
 
