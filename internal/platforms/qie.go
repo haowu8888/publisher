@@ -431,16 +431,80 @@ func qieCoverShown(ctx context.Context, page *rod.Page, img string) error {
 	}
 }
 
-// qieQuota fails when the account has used up the day's posts: om.qq.com
-// takes 5 a day, videos and articles together, and then disables 发布
-// without saying why. The count is in the props of the form's footer.
+type qieQuotaInfo struct {
+	Max         int
+	Done        int
+	Remain      *int
+	VideoRemain *int
+	Whitelist   bool // whitelist[10357] === 1
+	Video       bool // pathname includes /creation/video
+	Punished    bool
+	NotRealName bool
+	LackQual    bool
+	MediaStatus int
+}
+
+// qieQuotaError returns why om.qq.com disables the 「发布」 button for q,
+// matching the form footer's own checks: when whitelist[10357] is on, Qie
+// computes remaining posts from maxPublishCount - publishedCount even when
+// remain and videoRemain still report a positive number.
+func qieQuotaError(q qieQuotaInfo) error {
+	switch {
+	case q.NotRealName:
+		return errors.New("企鹅号账号需实名认证才可发文")
+	case q.MediaStatus == 1:
+		return errors.New("企鹅号资质审核中，暂不能发文")
+	case q.MediaStatus == 2:
+		return errors.New("企鹅号资质未通过，暂不能发文")
+	case q.MediaStatus == 3:
+		return errors.New("企鹅号资质审核被驳回，暂不能发文")
+	case q.Punished:
+		return errors.New("企鹅号存在违规行为，禁止发文")
+	case q.LackQual:
+		return errors.New("企鹅号账号主体资质不全，暂不能发文")
+	}
+	left := q.Remain
+	if q.Video && q.VideoRemain != nil {
+		left = q.VideoRemain
+	}
+	if q.Whitelist {
+		v := max(0, q.Max-q.Done)
+		left = &v
+	} else if q.Max > 0 && q.Done >= q.Max {
+		v := 0
+		left = &v
+	}
+	if left == nil || *left > 0 {
+		return nil
+	}
+	if q.Max > 0 && q.Done >= q.Max {
+		return fmt.Errorf("企鹅号今天的发布次数已用完（每天 %d 条，视频和文章合计，已发 %d 条），明天再试", q.Max, q.Done)
+	}
+	return errors.New("企鹅号今天的发布次数已用完，明天再试")
+}
+
+// qieQuota fails when the account has used up the day's posts or is barred
+// from publishing: om.qq.com then disables 发布 without saying why until
+// hovered. The count and account flags are in the props of the form's footer.
 func qieQuota(page *rod.Page) error {
 	res, err := page.Timeout(evalTimeout).Eval(`() => {
 		const b = [...document.querySelectorAll("footer button")].find((b) => b.textContent.trim() === "发布");
 		const key = b && Object.keys(b).find((k) => k.startsWith("__reactInternalInstance") || k.startsWith("__reactFiber"));
 		for (let f = key && b[key]; f; f = f.return) {
 			const p = f.memoizedProps;
-			if (p && "maxPublishCount" in p) return { max: p.maxPublishCount, done: p.publishedCount, remain: p.remain };
+			if (!p || !("maxPublishCount" in p)) continue;
+			return {
+				max: p.maxPublishCount,
+				done: p.publishedCount,
+				remain: typeof p.remain === "number" ? p.remain : null,
+				videoRemain: typeof p.videoRemain === "number" ? p.videoRemain : null,
+				whitelist: p.whitelist?.[10357] === 1,
+				video: location.pathname.includes("/creation/video"),
+				punished: !!p.punished,
+				notRealName: !!p.isNotRealNameAuth,
+				lackQual: !!p.isLackQualification,
+				mediaStatus: Number(p.mediaStatus) || 0,
+			};
 		}
 		return null;
 	}`)
@@ -448,10 +512,62 @@ func qieQuota(page *rod.Page) error {
 		return nil
 	}
 	v := res.Value
-	if v.Get("remain").Nil() || v.Get("remain").Int() > 0 {
-		return nil
+	q := qieQuotaInfo{
+		Max:         v.Get("max").Int(),
+		Done:        v.Get("done").Int(),
+		Whitelist:   v.Get("whitelist").Bool(),
+		Video:       v.Get("video").Bool(),
+		Punished:    v.Get("punished").Bool(),
+		NotRealName: v.Get("notRealName").Bool(),
+		LackQual:    v.Get("lackQual").Bool(),
+		MediaStatus: v.Get("mediaStatus").Int(),
 	}
-	return fmt.Errorf("企鹅号今天的发布次数已用完（每天 %d 条，视频和文章合计，已发 %d 条），明天再试", v.Get("max").Int(), v.Get("done").Int())
+	if r := v.Get("remain"); !r.Nil() {
+		n := r.Int()
+		q.Remain = &n
+	}
+	if r := v.Get("videoRemain"); !r.Nil() {
+		n := r.Int()
+		q.VideoRemain = &n
+	}
+	return qieQuotaError(q)
+}
+
+// qieClickPublish waits up to 10s for the primary 「发布」 button to be
+// visible and enabled, then clicks it. Clicking a disabled <button> does
+// nothing and would otherwise wait out waitPublished.
+func qieClickPublish(ctx context.Context, page *rod.Page) error {
+	seenDisabled := false
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		res, err := page.Timeout(evalTimeout).Eval(`() => {
+			const el = [...document.querySelectorAll("button.omui-button--primary")]
+				.find((e) => e.offsetParent && e.textContent.trim() === "发布");
+			if (!el) return "missing";
+			if (el.disabled || el.classList.contains("is--disabled")) return "disabled";
+			el.click();
+			return "clicked";
+		}`)
+		if err == nil {
+			switch res.Value.Str() {
+			case "clicked":
+				return nil
+			case "disabled":
+				seenDisabled = true
+			}
+		}
+		if time.Now().After(deadline) {
+			if seenDisabled {
+				if err := qieQuota(page); err != nil {
+					return err
+				}
+				return errors.New("「发布」按钮不可点击，请检查企鹅号账号状态或当日发文额度")
+			}
+			return errors.New("未找到「发布」按钮")
+		}
+		if err := sleep(ctx, 500*time.Millisecond); err != nil {
+			return err
+		}
+	}
 }
 
 // qieSubmit publishes the filled form.
@@ -461,7 +577,7 @@ func qieSubmit(ctx context.Context, page *rod.Page, j Job, note string) error {
 		return err
 	}
 	startNotes(page)
-	if err := clickVisible(ctx, page, "button.omui-button--primary", "^发布$", 10*time.Second); err != nil {
+	if err := qieClickPublish(ctx, page); err != nil {
 		return err
 	}
 	// 发布 may first ask to confirm, as for a low-resolution video.

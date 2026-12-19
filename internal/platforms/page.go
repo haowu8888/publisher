@@ -950,3 +950,53 @@ func halfLen(t string) float64 {
 	}
 	return n
 }
+
+var (
+	// textLink is a web address: with a scheme, starting www., or a bare
+	// domain on a common ending (github.com/x), but not Node.js or chonk.cpp.
+	textLink = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s，。！？、；：“”‘’（）《》【】<>"]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|cn|net|org|io|ai|dev|app|co|me|xyz|top|cc|tv|info|so|sh|gg|ly|hk)\b(?:/[^\s，。！？、；：“”‘’（）《》【】<>"]*)?`)
+	// linkLabel is what is left of a line that only introduced a link,
+	// such as "原文：", "- 来源:" or "项目地址".
+	linkLabel = regexp.MustCompile(`^[\s\-*·•]*(?:[^\s:：]{0,8}[:：]|(?i:原文|来源|出处|链接|地址|官网|项目|仓库|github|(?:项目|下载|原文|文章|仓库|官网|论文)(?:地址|链接)))?[\s()（）]*$`)
+	// linkHeading is a non-empty line that only introduces a block of links
+	// on the following lines, such as "来源：" or "参考链接：".
+	linkHeading = regexp.MustCompile(`^[\s\-*·•]*(?:(?i:原文|来源|出处|参考|链接|地址|官网|项目|仓库|github|(?:项目|下载|原文|文章|仓库|官网|论文|参考|消息|新闻)(?:地址|链接|来源))[:：]?)[\s()（）]*$`)
+)
+
+// stripLinks leaves web addresses out of a post's text: Xiaohongshu takes
+// one for advertising and Weibo rejects posts with URLs on its unsafe-link
+// list (包含不安全链接，无法发布). Lines that were only a label and a link,
+// or a heading ("来源：") whose link lines below were all dropped, go too.
+func stripLinks(text string) string {
+	var out []string
+	dropped := false
+	for _, line := range strings.Split(text, "\n") {
+		cut := textLink.ReplaceAllString(line, "")
+		if cut != line {
+			if linkLabel.MatchString(cut) {
+				dropped = true
+				continue
+			}
+			cut = strings.TrimRight(strings.Join(strings.Fields(cut), " "), " ：:")
+		}
+		if dropped {
+			if strings.TrimSpace(cut) == "" {
+				for len(out) > 0 && linkHeading.MatchString(out[len(out)-1]) {
+					out = out[:len(out)-1]
+				}
+			}
+			dropped = false
+		}
+		out = append(out, cut)
+	}
+	if dropped {
+		for len(out) > 0 && linkHeading.MatchString(out[len(out)-1]) {
+			out = out[:len(out)-1]
+		}
+	}
+	res := strings.TrimSpace(strings.Join(out, "\n"))
+	for strings.Contains(res, "\n\n\n") {
+		res = strings.ReplaceAll(res, "\n\n\n", "\n\n")
+	}
+	return res
+}

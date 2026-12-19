@@ -209,17 +209,80 @@ func TestKuaishouFit(t *testing.T) {
 	}
 }
 
-func TestXhsNoLinks(t *testing.T) {
+func TestStripLinks(t *testing.T) {
 	for in, want := range map[string]string{
 		"看这里 https://github.com/a/b，很好用":          "看这里 ，很好用",
 		"第一段\n原文：https://x.com/a/status/1\n第二段":   "第一段\n第二段",
 		"- 来源: github.com/anthropics/claude-code": "",
 		"官网 www.example.cn 上可以下载":                 "官网 上可以下载",
 		"Node.js 和 GPT-4.5 不是链接，3.14 也不是":         "Node.js 和 GPT-4.5 不是链接，3.14 也不是",
+		"开发者开源 chonk.cpp：单张 3090":                 "开发者开源 chonk.cpp：单张 3090",
 		"结尾有链接 https://a.com/x":                   "结尾有链接",
+		"第一段\n\n\n来源：\nhttps://a.com/1\nhttps://b.com/2": "第一段",
+		"第一段\n\n\n来源：\nhttps://a.com/1\nhttps://b.com/2\n\n关注后评论区留言「WB」领免费 AI 额度": "第一段\n\n关注后评论区留言「WB」领免费 AI 额度",
+		"第一段\n来源：\nCNBC 报道\nhttps://a.com/1": "第一段\n来源：\nCNBC 报道",
 	} {
-		if got := xhsNoLinks(in); got != want {
-			t.Errorf("xhsNoLinks(%q) = %q, want %q", in, got, want)
+		if got := stripLinks(in); got != want {
+			t.Errorf("stripLinks(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestWbText(t *testing.T) {
+	desc := "AI 新闻日报第 17 期\n\n1. 开发者开源 chonk.cpp\n\n\n来源：\nhttps://www.cnbc.com/a\nhttps://github.com/V3sr/chonk.cpp"
+	got := wbText(desc, []string{"AI新闻", "人工智能"})
+	want := "AI 新闻日报第 17 期\n\n1. 开发者开源 chonk.cpp\n#AI新闻# #人工智能#"
+	if got != want {
+		t.Errorf("wbText = %q, want %q", got, want)
+	}
+}
+
+func TestQieQuotaError(t *testing.T) {
+	intPtr := func(n int) *int { return &n }
+	for _, c := range []struct {
+		name string
+		q    qieQuotaInfo
+		want string
+	}{
+		{
+			name: "whitelist exhausted even when remain positive",
+			q:    qieQuotaInfo{Max: 1, Done: 1, Remain: intPtr(1), VideoRemain: intPtr(1), Whitelist: true, Video: true, MediaStatus: 4},
+			want: "每天 1 条，视频和文章合计，已发 1 条",
+		},
+		{
+			name: "whitelist remaining",
+			q:    qieQuotaInfo{Max: 5, Done: 2, Remain: intPtr(3), VideoRemain: intPtr(3), Whitelist: true, Video: true, MediaStatus: 4},
+		},
+		{
+			name: "video remain zero without whitelist",
+			q:    qieQuotaInfo{Max: 5, Done: 2, Remain: intPtr(3), VideoRemain: intPtr(0), Video: true, MediaStatus: 4},
+			want: "发布次数已用完",
+		},
+		{
+			name: "article remain zero",
+			q:    qieQuotaInfo{Max: 5, Done: 5, Remain: intPtr(0), MediaStatus: 4},
+			want: "每天 5 条，视频和文章合计，已发 5 条",
+		},
+		{
+			name: "punished",
+			q:    qieQuotaInfo{Max: 5, Done: 0, Remain: intPtr(5), Punished: true, MediaStatus: 4},
+			want: "违规行为",
+		},
+		{
+			name: "not real name",
+			q:    qieQuotaInfo{Max: 5, Done: 0, Remain: intPtr(5), NotRealName: true, MediaStatus: 4},
+			want: "实名认证",
+		},
+	} {
+		err := qieQuotaError(c.q)
+		if c.want == "" {
+			if err != nil {
+				t.Errorf("%s: got %v, want nil", c.name, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want substring %q", c.name, err, c.want)
 		}
 	}
 }

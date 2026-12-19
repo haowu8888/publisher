@@ -86,6 +86,7 @@ func wbVideo(ctx context.Context, b *browser.Browser, j Job) error {
 		return nil
 	}
 	j.Report("提交发布")
+	startNotes(page)
 	if err := clickVisible(ctx, page, "button", "^发布$", 10*time.Second); err != nil {
 		return err
 	}
@@ -163,15 +164,17 @@ func wbStatement(ctx context.Context, page *rod.Page, s string) error {
 	return nil
 }
 
-// wbText is a post's text: the description, then the tags as topics,
-// "#tag#", while they fit.
+// wbText is a post's text: the description without web addresses (Weibo
+// rejects posts carrying URLs on its unsafe-link list with 包含不安全链接，
+// 无法发布), then the tags as topics, "#tag#", while they fit.
 func wbText(desc string, tags []string) string {
+	desc = stripLinks(desc)
 	var topics []string
 	for _, t := range tags[:min(len(tags), wbVideoLimits.Tags)] {
 		topics = append(topics, "#"+t+"#")
 	}
 	room := wbVideoLimits.Text - utf8.RuneCountInString(strings.Join(topics, " ")) - 1
-	text := truncate(desc, max(room, 0))
+	text := cutText(desc, max(room, 0))
 	if len(topics) == 0 {
 		return text
 	}
@@ -382,6 +385,7 @@ func wbArticle(ctx context.Context, b *browser.Browser, j Job) error {
 	}
 	// It checks 「关注@头条文章」 by default.
 	page.Timeout(evalTimeout).Eval(`() => document.querySelector(".publish-modal .n-checkbox--checked")?.click()`)
+	startNotes(page)
 	if err := clickVisible(ctx, page, ".publish-modal button", "^发布$", 10*time.Second); err != nil {
 		return err
 	}
