@@ -20,11 +20,19 @@ var Tags = []string{"模型发布", "产品功能", "公司商业", "资本融�
 // cleanTag is s if it is one of Tags, "其他" for anything else the model
 // says, and "" for nothing.
 func cleanTag(s string) string {
+	return cleanTagWith(s, Tags)
+}
+
+// cleanTagWith validates s against allowed categories, falling back to "其他".
+func cleanTagWith(s string, allowed []string) string {
 	s = strings.TrimSpace(s)
-	switch {
-	case s == "":
+	if s == "" {
 		return ""
-	case slices.Contains(Tags, s):
+	}
+	if len(allowed) == 0 {
+		allowed = Tags
+	}
+	if slices.Contains(allowed, s) {
 		return s
 	}
 	return "其他"
@@ -288,7 +296,13 @@ func tagStats(works []WorkPerf, made []MadeWork, topics map[int]*Topic, byTitle 
 		}
 	}
 	out.Works, out.Median7d = len(all), Median(all)
-	for _, tag := range Tags {
+	order := slices.Clone(Tags)
+	for tag := range byTag {
+		if !slices.Contains(order, tag) {
+			order = append(order, tag)
+		}
+	}
+	for _, tag := range order {
 		v := byTag[tag]
 		if len(v) == 0 {
 			continue
@@ -384,12 +398,23 @@ func (r *Radar) tagTable() map[string]any {
 // workTagBatch is the most work titles tagged in one call.
 const workTagBatch = 80
 
-// workTagPrompt asks the model to put published works under the tags by
-// their titles.
-const workTagPrompt = `你在给一个 AI 资讯账号已发布的作品分类。输入是作品标题列表（i 是序号）。
-按标题判断每篇主要讲的是哪一类，只能从这些分类里选一个：` + "模型发布、产品功能、公司商业、资本融资、政策监管、芯片算力、机器人、研究论文、安全伦理、开源、应用案例、其他" + `。
+// workTagPromptFor builds the classification prompt for the active tags.
+func workTagPromptFor(tags []string) string {
+	if len(tags) == 0 {
+		tags = Tags
+	}
+	first := tags[0]
+	if slices.Equal(tags, Tags) {
+		return `你在给一个 AI 资讯账号已发布的作品分类。输入是作品标题列表（i 是序号）。
+按标题判断每篇主要讲的是哪一类，只能从这些分类里选一个：` + strings.Join(tags, "、") + `。
 拿不准就选最接近的；和 AI、科技都不沾边的选「其他」。
-只输出 JSON：{"tags":[{"i":0,"tag":"模型发布"}]}，每个序号都要有。`
+只输出 JSON：{"tags":[{"i":0,"tag":"` + first + `"}]}，每个序号都要有。`
+	}
+	return `你在给账号已发布的作品分类。输入是作品标题列表（i 是序号）。
+按标题判断每篇主要讲的是哪一类，只能从这些分类里选一个：` + strings.Join(tags, "、") + `。
+拿不准就选最接近的；都不沾边的选「其他」。
+只输出 JSON：{"tags":[{"i":0,"tag":"` + first + `"}]}，每个序号都要有。`
+}
 
 // tagWorks has the model tag, by title, the published works that no
 // topic is known for and that have no tag yet, those with views at 7
@@ -399,6 +424,7 @@ func (r *Radar) tagWorks(ctx context.Context, ask Asker, now time.Time) error {
 	if r.Works == nil || ask == nil {
 		return nil
 	}
+	allowed := r.Settings().ActiveTags()
 	works := r.Works()
 	r.st.mu.Lock()
 	var todo []WorkPerf
@@ -442,7 +468,7 @@ func (r *Radar) tagWorks(ctx context.Context, ask Asker, now time.Time) error {
 			Tag string `json:"tag"`
 		} `json:"tags"`
 	}
-	if err := ask(ctx, workTagPrompt, string(data), &reply); err != nil {
+	if err := ask(ctx, workTagPromptFor(allowed), string(data), &reply); err != nil {
 		return fmt.Errorf("给作品分类：%w", err)
 	}
 	r.st.mu.Lock()
@@ -450,7 +476,7 @@ func (r *Radar) tagWorks(ctx context.Context, ask Asker, now time.Time) error {
 		r.st.s.WorkTags = map[string]string{}
 	}
 	for _, t := range reply.Tags {
-		if tag := cleanTag(t.Tag); tag != "" && t.I >= 0 && t.I < len(todo) {
+		if tag := cleanTagWith(t.Tag, allowed); tag != "" && t.I >= 0 && t.I < len(todo) {
 			r.st.s.WorkTags[foldTitle(todo[t.I].Title)] = tag
 		}
 	}

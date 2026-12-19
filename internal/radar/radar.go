@@ -141,13 +141,22 @@ func (r *Radar) Settings() Settings {
 // SaveSettings takes the page's settings.
 func (r *Radar) SaveSettings(in Settings) (Settings, error) {
 	r.st.mu.Lock()
-	defer r.st.mu.Unlock()
+	oldTags := r.st.s.Settings.ActiveTags()
 	s, err := Merge(r.st.s.Settings, in)
 	if err != nil {
-		return r.st.s.Settings.Public(), err
+		pub := r.st.s.Settings.Public()
+		r.st.mu.Unlock()
+		return pub, err
 	}
 	r.st.s.Settings = s
-	return s.Public(), r.st.save(time.Now())
+	saveErr := r.st.save(time.Now())
+	tagsChanged := !slices.Equal(oldTags, s.ActiveTags())
+	pub := s.Public()
+	r.st.mu.Unlock()
+	if saveErr == nil && tagsChanged {
+		r.RefreshTags(time.Now())
+	}
+	return pub, saveErr
 }
 
 // SetToken sets the HTTP API's token.
@@ -437,9 +446,10 @@ func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]st
 	sort.Slice(open, func(i, j int) bool { return open[i].ID > open[j].ID })
 	open = open[:min(len(open), openShown)]
 	prompt := r.st.s.Settings.Prompts["scoring"]
+	allowed := r.st.s.Settings.ActiveTags()
 	r.st.mu.Unlock()
 	if prompt == "" {
-		prompt = ScoringPrompt
+		prompt = scoringPromptFor(allowed)
 	}
 
 	type story struct {
@@ -450,6 +460,9 @@ func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]st
 		Time    string `json:"时间"`
 	}
 	input := map[string]any{"已有选题": open, "最近已发布": firstN(r.made(), 60)}
+	if !slices.Equal(allowed, Tags) {
+		input["可选分类"] = allowed
+	}
 	history := r.history()
 	if history != nil {
 		input["账号历史表现"] = history
@@ -523,7 +536,7 @@ func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]st
 			t := &Topic{
 				ID: r.st.s.NextID, Title: cut(n.Title, 80), Summary: cut(n.Summary, 400), Form: n.Form,
 				News: clamp(n.News), Verify: clamp(n.Verify), Why: cut(n.Why, 200), Risk: cut(strings.TrimSpace(n.Risk), 200), DoneBefore: n.Done,
-				FirstAt: it.PublishedAt, CreatedAt: now, Status: "open", Tag: cleanTag(n.Tag),
+				FirstAt: it.PublishedAt, CreatedAt: now, Status: "open", Tag: cleanTagWith(n.Tag, allowed),
 			}
 			if !slices.Contains(Forms, t.Form) {
 				t.Form = "图文"
@@ -548,7 +561,7 @@ func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]st
 	}
 	for _, u := range toTag {
 		if t := r.st.s.Topics[u.ID]; t != nil && t.Tag == "" {
-			if tag := cleanTag(reply.Tags[strconv.Itoa(u.ID)]); tag != "" {
+			if tag := cleanTagWith(reply.Tags[strconv.Itoa(u.ID)], allowed); tag != "" {
 				t.Tag = tag
 				r.retagMade(t)
 			}
@@ -1047,6 +1060,16 @@ func firstN(s []string, n int) []string {
 }
 
 const recheckPrompt = `你帮一个中文 AI 自媒体排除已经做过的选题。输入 JSON 里「候选」是选题（id + 标题），「已做」是账号最近做过或正在做的作品标题。和「已做」里某条讲的是同一件事的候选，把 id 列出来。只输出 JSON：{"done": [id, ...]}`
+
+const defaultTagLine = `tag（分类，只能是这几个之一）：模型发布、产品功能、公司商业、资本融资、政策监管、芯片算力、机器人、研究论文、安全伦理、开源、应用案例、其他。按事件的主体选最贴切的一个：新模型或模型新版本是模型发布；已有产品加功能、改价格是产品功能；合作、收购、财报、人事、诉讼是公司商业；融资、上市、估值是资本融资；法规、监管、政府表态是政策监管；芯片、算力、数据中心是芯片算力；论文和评测是研究论文；开源发布是开源；AI 在具体行业落地是应用案例。「待补标签」里的旧选题也按同样标准在 tags 里给分类。`
+
+func scoringPromptFor(allowed []string) string {
+	if len(allowed) == 0 || slices.Equal(allowed, Tags) {
+		return ScoringPrompt
+	}
+	customLine := fmt.Sprintf("tag（分类，只能是这几个之一）：%s。按事件的主体选最贴切的一个，都不沾边选「其他」；「待补标签」里的旧选题也按同样标准在 tags 里给分类。", strings.Join(allowed, "、"))
+	return strings.Replace(ScoringPrompt, defaultTagLine, customLine, 1)
+}
 
 // ScoringPrompt is the built-in prompt the stories are scored with.
 const ScoringPrompt = `你是一个中文 AI 科技自媒体的选题编辑。账号做三类内容：图文（3:4 卡片文章）、新闻短视频（一条新闻 40–55 秒）、AI 新闻日报（几条短新闻合成一期）。受众是对 AI 感兴趣的普通中文用户。

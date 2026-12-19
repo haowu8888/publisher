@@ -68,6 +68,7 @@ type RadarInfo struct {
 type RadarBuiltIn struct {
 	Sources []radar.Source    `json:"sources"`
 	Prompts map[string]string `json:"prompts"`
+	Tags    []string          `json:"tags"`
 }
 
 var browserFound = radar.FindBrowser()
@@ -113,7 +114,7 @@ func (x *Radar) Info() RadarInfo {
 	return RadarInfo{
 		Overview: x.r.Overview(time.Now()),
 		Settings: x.r.Settings().Public(),
-		BuiltIn:  RadarBuiltIn{Sources: radar.Sources, Prompts: map[string]string{"scoring": radar.ScoringPrompt, "report": radar.ReportPrompt}},
+		BuiltIn:  RadarBuiltIn{Sources: radar.Sources, Prompts: map[string]string{"scoring": radar.ScoringPrompt, "report": radar.ReportPrompt}, Tags: radar.Tags},
 		Browser:  browserFound != nil,
 	}
 }

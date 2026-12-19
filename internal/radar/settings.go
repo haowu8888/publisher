@@ -54,6 +54,8 @@ type Settings struct {
 	Weights Weights           `json:"weights"`
 	// Prompts empty keep the built-in ones.
 	Prompts map[string]string `json:"prompts"`
+	// Tags are custom topic categories; empty uses built-in radar.Tags.
+	Tags []string `json:"tags,omitempty"`
 	// DigestAt is when the day's topics are picked, "07:30"; DigestSize how
 	// many; ReportAt when Monday's review is written.
 	DigestAt      string `json:"digestAt"`
@@ -118,6 +120,27 @@ func (s Settings) Public() Settings {
 	s.Models = models
 	s.Token = ""
 	return s
+}
+
+// ActiveTags returns the configured topic categories, or built-in Tags when empty.
+func (s Settings) ActiveTags() []string {
+	if len(s.Tags) == 0 {
+		return slices.Clone(Tags)
+	}
+	out := make([]string, 0, len(s.Tags)+1)
+	for _, t := range s.Tags {
+		t = strings.TrimSpace(t)
+		if t != "" && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	if len(out) == 0 {
+		return slices.Clone(Tags)
+	}
+	if !slices.Contains(out, "其他") {
+		out = append(out, "其他")
+	}
+	return out
 }
 
 // Model returns the model set for purpose, "scoring" or "report".
@@ -212,6 +235,34 @@ func Merge(old, in Settings) (Settings, error) {
 	}
 	if !slices.Contains([]int{1, 2, 3, 4, 6, 8, 12}, s.RunEveryHours) {
 		return old, errors.New("抓取间隔只能是 1、2、3、4、6、8、12 小时")
+	}
+	if len(s.Tags) > 0 {
+		cleaned := make([]string, 0, len(s.Tags))
+		for _, t := range s.Tags {
+			t = strings.TrimSpace(t)
+			if t == "" {
+				continue
+			}
+			if len([]rune(t)) > 20 {
+				return old, fmt.Errorf("选题分类「%s」不能超过 20 个字", t)
+			}
+			if !slices.Contains(cleaned, t) {
+				cleaned = append(cleaned, t)
+			}
+		}
+		if len(cleaned) > 30 {
+			return old, errors.New("选题分类最多设 30 个")
+		}
+		if len(cleaned) > 0 && !slices.Contains(cleaned, "其他") {
+			cleaned = append(cleaned, "其他")
+		}
+		if len(cleaned) == 0 || slices.Equal(cleaned, Tags) {
+			s.Tags = nil
+		} else {
+			s.Tags = cleaned
+		}
+	} else {
+		s.Tags = nil
 	}
 	extra := []Source{}
 	for i, x := range s.Extra {

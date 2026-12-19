@@ -216,3 +216,56 @@ func TestTagWorks(t *testing.T) {
 		t.Fatalf("asked again %v", asked)
 	}
 }
+
+func TestCustomTags(t *testing.T) {
+	var seenPrompt string
+	var seenInput map[string]json.RawMessage
+	r := newRadar(t, map[string]string{
+		"https://news/feed": rss([3]string{"周末去山里露营攻略", "https://camp.example/1", ago(1)}),
+	}, func(_ context.Context, system, user string, out any) error {
+		var in map[string]json.RawMessage
+		json.Unmarshal([]byte(user), &in)
+		if in["作品"] != nil {
+			b, _ := json.Marshal(map[string]any{"tags": []any{map[string]any{"i": 0, "tag": "露营"}}})
+			return json.Unmarshal(b, out)
+		}
+		seenPrompt = system
+		seenInput = in
+		b, _ := json.Marshal(map[string]any{
+			"items": []any{map[string]any{"i": 0, "relevant": true, "new": map[string]any{"title": "周末露营攻略", "summary": "s", "form": "图文", "news": 8, "verify": 8, "tag": "露营"}}},
+			"tags":  map[string]string{},
+		})
+		return json.Unmarshal(b, out)
+	})
+	s := r.Settings()
+	s.Tags = []string{"露营", "探店", "装备评测"}
+	saved, err := r.SaveSettings(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(saved.Tags, []string{"露营", "探店", "装备评测", "其他"}) {
+		t.Fatalf("saved tags = %v", saved.Tags)
+	}
+	r.Works = func() []WorkPerf {
+		var w []WorkPerf
+		for i := range 5 {
+			w = append(w, WorkPerf{Title: "露营作品" + string(rune('A'+i)), PublishedAt: now.Add(-15 * 24 * time.Hour), Views7d: 2000, Has7d: true})
+		}
+		return w
+	}
+	for i := range 5 {
+		r.st.s.Made = append(r.st.s.Made, MadeWork{TopicID: 200 + i, Title: "露营作品" + string(rune('A'+i)), Tag: "露营", At: now.Add(-15 * 24 * time.Hour)})
+	}
+	r.RefreshTags(now)
+	r.Run(context.Background(), now)
+	if !strings.Contains(seenPrompt, "露营、探店、装备评测、其他") {
+		t.Fatalf("prompt did not inject custom tags: %s", seenPrompt)
+	}
+	if !strings.Contains(string(seenInput["可选分类"]), "露营") {
+		t.Fatalf("input missing 可选分类: %s", seenInput["可选分类"])
+	}
+	tp := r.Topics(now, 72)[0]
+	if tp.Tag != "露营" || tp.Peer == nil || tp.Peer.Works != 5 {
+		t.Fatalf("topic = %+v peer = %+v", tp.Topic, tp.Peer)
+	}
+}

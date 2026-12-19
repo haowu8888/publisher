@@ -275,6 +275,7 @@ export interface Radar {
 export interface RadarBuiltIn {
   sources: Source[];
   prompts: Record<string, string>;
+  tags: string[];
 }
 
 /** RadarInfo is what the 选题 page and the radar's settings show. */
@@ -375,6 +376,7 @@ export interface Settings {
   use: Record<string, string>;
   weights: Weights;
   prompts: Record<string, string>;
+  tags?: string[];
   digestAt: string;
   digestSize: number;
   reportAt: string;

@@ -438,6 +438,13 @@ function settingsBody() {
       ${field("周报时间（周一）", `<input type="time" id="r-reportAt" value="${esc(d.reportAt)}">`)}
     </div>
   </div>
+  <div class="section"><h3>选题分类 ${(d.tags?.length ?? 0) > 0 ? `<span class="tag on">已自定义</span>` : `<span class="tag">内置</span>`} <small class="muted">用于给选题与已发布作品归类，反哺数据打分；用顿号、逗号或换行分隔</small></h3>
+    <div class="r-prompt">
+      <div class="row"><b>分类列表</b><span class="spacer"></span><button class="ghost" data-ract="reset-tags">恢复默认</button></div>
+      <textarea id="r-tags" rows="2" spellcheck="false" placeholder="${esc((b.tags ?? []).join("、"))}">${esc(((d.tags?.length ? d.tags : b.tags) ?? []).join("、"))}</textarea>
+      <small class="muted">最多 30 个分类，会自动保留「其他」兜底。非 AI 赛道可改成自己的垂直分类（如：露营、探店、攻略、评测）。留空保存即恢复内置 12 类。</small>
+    </div>
+  </div>
   <div class="section"><h3>提示词 <small class="muted">改了就用你写的；「恢复默认」用内置的</small></h3>
     ${prompt("scoring", "选题打分", "输入：已有选题、最近已发布、账号历史表现、各类选题表现、待补标签、新报道；输出格式（含每条的 tag 和补标签用的 tags）要保持不变，程序按它解析")}
     ${prompt("report", "周报复盘", "输入一周的数据，输出 summary / highlights / concerns / next")}
@@ -491,6 +498,12 @@ function collect() {
   d.runEveryHours = +val("r-every");
   d.reportAt = val("r-reportAt");
   const b = s.info!.builtIn;
+  const rawTags = val("r-tags")
+    .split(/[,，、;\n]+/)
+    .map((x) => x.trim())
+    .filter((x, i, a) => x && a.indexOf(x) === i);
+  const defTags = b.tags ?? [];
+  d.tags = rawTags.length === 0 || (rawTags.length === defTags.length && rawTags.every((x, i) => x === defTags[i])) ? [] : rawTags;
   for (const k of ["scoring", "report"] as const) {
     const v = q<HTMLTextAreaElement>(`#rp-${k}`).value;
     d.prompts[k] = v.trim() === (b.prompts[k] ?? "").trim() ? "" : v;
@@ -641,6 +654,9 @@ export async function radarClick(target: HTMLElement): Promise<boolean> {
     } else if (d.rreset) {
       collect();
       s.draft!.prompts[d.rreset] = "";
+    } else if (d.ract === "reset-tags") {
+      collect();
+      s.draft!.tags = [];
     } else if (d.ract === "compact") {
       s.compact = !s.compact;
       localStorage.setItem("radar.compact", s.compact ? "1" : "0");
