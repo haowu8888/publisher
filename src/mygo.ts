@@ -369,6 +369,8 @@ export interface ScheduleInfo {
   next: Record<string, string>;
   /** Pending are the materials it will publish, the next first. */
   pending: PendingMaterial[];
+  /** DailyUsed is today's publish count by platform id. */
+  dailyUsed?: Record<string, number>;
 }
 
 export interface Settings {
@@ -397,6 +399,8 @@ export interface SettingsInfo {
   backgroundURL?: string;
   /** PromoDefaults are the 引流 section's built-in lines and codes. */
   promoDefaults: PromoDefaults;
+  /** DailyUsed is today's publish count by platform id. */
+  dailyUsed?: Record<string, number>;
 }
 
 export interface Source {
@@ -466,6 +470,7 @@ export interface StoreSettings {
   quitOnClose?: boolean;
   keepBrowser?: boolean;
   collections?: Record<string, string>;
+  dailyLimits?: Record<string, number>;
   original?: boolean;
   quote?: string;
   autoSync?: boolean;
@@ -955,6 +960,13 @@ export const Publisher = {
    */
   clearFinished(): Promise<void> {
     return call("Publisher.ClearFinished");
+  },
+  /**
+   * DailyUsed returns today's publish count (videos and articles combined,
+   * including queued, running and today's review tasks) by platform id.
+   */
+  dailyUsed(): Promise<Record<string, number>> {
+    return call("Publisher.DailyUsed");
   },
   /**
    * Delete removes a task that is not queued or running. A material it

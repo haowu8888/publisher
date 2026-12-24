@@ -685,6 +685,14 @@ button.more { width: 100%; margin-top: 10px; }
 .promo-scroll { max-height: 260px; overflow: auto; padding: 8px 12px; }
 .promo-scroll > small { display: block; margin-bottom: 6px; }
 
+/* 设置 → 各平台每日发布上限 */
+.limit-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.limit-head small { flex: 1; }
+.limit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 6px 14px; }
+.limit-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.limit-row .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.limit-row input.daily-limit-input { width: 72px; flex: none; text-align: right; }
+
 /* 选题 → 各类选题表现，同类表现 */
 .r-peer { font-size: 12px; color: var(--muted); }
 .r-peer.up { color: var(--ok); }

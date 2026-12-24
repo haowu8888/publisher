@@ -696,6 +696,10 @@ type Publisher struct {
 // Tasks returns all tasks, newest first.
 func (p *Publisher) Tasks() []store.Task { return p.store.Tasks() }
 
+// DailyUsed returns today's publish count (videos and articles combined,
+// including queued, running and today's review tasks) by platform id.
+func (p *Publisher) DailyUsed() map[string]int { return p.store.DailyUsage(time.Now()) }
+
 // Publish queues a material for each platform. Mode "review" fills the
 // forms and leaves submitting to the user; "auto" submits them.
 func (p *Publisher) Publish(materialID string, platformIDs []string, mode store.Mode) ([]store.Task, error) {
@@ -802,6 +806,8 @@ type ScheduleInfo struct {
 	Next map[store.Kind]time.Time `json:"next"`
 	// Pending are the materials it will publish, the next first.
 	Pending []PendingMaterial `json:"pending"`
+	// DailyUsed is today's publish count by platform id.
+	DailyUsed map[string]int `json:"dailyUsed,omitempty"`
 }
 
 // PendingMaterial is a material waiting for the schedule, and the
@@ -829,7 +835,7 @@ type PendingMaterial struct {
 func (x *Scheduler) Get() ScheduleInfo { return x.info(x.store.Schedule()) }
 
 func (x *Scheduler) info(sc store.Schedule) ScheduleInfo {
-	info := ScheduleInfo{Schedule: sc, Next: map[store.Kind]time.Time{}, Pending: []PendingMaterial{}}
+	info := ScheduleInfo{Schedule: sc, Next: map[store.Kind]time.Time{}, Pending: []PendingMaterial{}, DailyUsed: x.store.DailyUsage(time.Now())}
 	for _, k := range store.Kinds {
 		if sc.Enabled && len(sc.Platforms[k]) > 0 {
 			info.Next[k] = schedule.Next(sc, k, time.Now())
@@ -1004,6 +1010,8 @@ type SettingsInfo struct {
 	BackgroundURL string `json:"backgroundURL,omitempty"`
 	// PromoDefaults are the 引流 section's built-in lines and codes.
 	PromoDefaults PromoDefaults `json:"promoDefaults"`
+	// DailyUsed is today's publish count by platform id.
+	DailyUsed map[string]int `json:"dailyUsed,omitempty"`
 }
 
 // Get returns the settings.
@@ -1017,6 +1025,7 @@ func (x *Settings) Get() SettingsInfo {
 		DataDir:       x.dataDir,
 		Version:       mygo.App.Version(),
 		PromoDefaults: promoDefaults(),
+		DailyUsed:     x.store.DailyUsage(time.Now()),
 	}
 	if st.UI.Background != "" {
 		// The bg scheme (main), which WebView2 serves as
@@ -1041,6 +1050,7 @@ func (x *Settings) Save(st store.Settings, openAtLogin bool) (SettingsInfo, erro
 		}
 	}
 	st.Collections = cleanCollections(st.Collections)
+	st.DailyLimits = cleanDailyLimits(st.DailyLimits)
 	st.Quote = strings.TrimSpace(st.Quote)
 	// The old push settings stay as they were; only their token is read,
 	// once, into the radar.
@@ -1067,6 +1077,22 @@ func (x *Settings) Save(st store.Settings, openAtLogin bool) (SettingsInfo, erro
 	applyTheme(st)
 	applyZoom(st)
 	return x.Get(), nil
+}
+
+// cleanDailyLimits keeps only positive limits for known platforms, clamped
+// to 999; empty becomes nil (all unlimited).
+func cleanDailyLimits(in map[string]int) map[string]int {
+	out := map[string]int{}
+	for id, n := range in {
+		if platforms.Get(id) == nil || n <= 0 {
+			continue
+		}
+		out[id] = min(n, 999)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // accentColor is a color the page can take as its accent.

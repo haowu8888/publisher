@@ -167,7 +167,10 @@ function renderEditor(m: Material) {
   const isVideo = m.kind === "video";
   const plats = state.accounts.filter((a) => a.kinds.includes(m.kind));
   const done = m.published ?? {};
-  const picks = state.picks[m.id] ?? plats.filter((a) => a.ready && a.loggedIn && !(a.id in done)).map((a) => a.id);
+  const limits = state.settings?.settings.dailyLimits ?? {};
+  const usedMap = state.dailyUsed;
+  const isFull = (id: string) => (limits[id] ?? 0) > 0 && (usedMap[id] ?? 0) >= limits[id]!;
+  const picks = state.picks[m.id] ?? plats.filter((a) => a.ready && a.loggedIn && !(a.id in done) && !isFull(a.id)).map((a) => a.id);
   state.picks[m.id] = picks;
   el.innerHTML = `
     <div class="field">
@@ -227,9 +230,15 @@ function renderEditor(m: Material) {
               : a.loggedIn
                 ? `<span class="pill ok">已登录</span>`
                 : `<span class="pill warn">未登录</span>`;
+            const cap = limits[a.id] ?? 0;
+            const used = usedMap[a.id] ?? 0;
+            const limitTag =
+              cap > 0
+                ? `<span class="pill ${used >= cap ? "warn" : ""}" title="每日上限 ${cap} 条（视频和文章合计），今日已用 ${used} 条">${used >= cap ? `今日已满 ${used}/${cap}` : `今日 ${used}/${cap}`}</span>`
+                : "";
             return `<label class="plat ${off ? "disabled" : ""}">
               <input type="checkbox" value="${a.id}" ${picks.includes(a.id) ? "checked" : ""} ${off ? "disabled" : ""} />
-              <span class="name">${esc(a.name)}</span>${tag}${a.id in done ? `<button class="pill ok unpub" data-unpub="${a.id}" title="${timeText(done[a.id]!)} 发布；平台上其实没发出去时点这里撤销">已发布 ×</button>` : ""}</label>`;
+              <span class="name">${esc(a.name)}</span>${tag}${limitTag}${a.id in done ? `<button class="pill ok unpub" data-unpub="${a.id}" title="${timeText(done[a.id]!)} 发布；平台上其实没发出去时点这里撤销">已发布 ×</button>` : ""}</label>`;
           })
           .join("")}
       </div>

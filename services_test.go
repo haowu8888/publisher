@@ -92,3 +92,19 @@ func TestImportPathsSkips(t *testing.T) {
 		t.Errorf("importing one more: %v, %d added", err, len(added))
 	}
 }
+
+func TestCleanDailyLimits(t *testing.T) {
+	got := cleanDailyLimits(map[string]int{
+		"qie":       1,
+		"weixin-mp": 1500,
+		"douyin":    0,
+		"kuaishou":  -3,
+		"unknown":   5,
+	})
+	if len(got) != 2 || got["qie"] != 1 || got["weixin-mp"] != 999 {
+		t.Fatalf("cleanDailyLimits = %v", got)
+	}
+	if empty := cleanDailyLimits(map[string]int{"qie": 0}); empty != nil {
+		t.Fatalf("empty cleanDailyLimits = %v, want nil", empty)
+	}
+}

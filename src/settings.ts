@@ -3,8 +3,61 @@ import { licenseRow } from "./license";
 import { Settings } from "./mygo";
 import type { SettingsInfo } from "./mygo";
 import { promoChange, promoSection } from "./promo";
-import { attempt, state, triggerRender, view } from "./state";
+import { attempt, navigateTo, state, triggerRender, view } from "./state";
 import { esc, mb } from "./util";
+
+let dailyLimitsOpen = false;
+document.addEventListener(
+  "toggle",
+  (e) => {
+    const el = e.target as HTMLDetailsElement;
+    if (el.dataset?.settingsFold === "dailyLimits") dailyLimitsOpen = el.open;
+  },
+  true,
+);
+
+export function openDailyLimits() {
+  dailyLimitsOpen = true;
+  navigateTo("settings");
+  requestAnimationFrame(() => document.querySelector("#daily-limits-fold")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+}
+
+function dailyLimitsSection(info: SettingsInfo) {
+  const limits = info.settings.dailyLimits ?? {};
+  const usedMap = info.dailyUsed ?? state.dailyUsed;
+  const plats = state.accounts.filter((a) => a.ready);
+  const limited = plats.filter((a) => (limits[a.id] ?? 0) > 0);
+  const summaryNote = limited.length
+    ? `已设 ${limited.length} 个平台（${limited.map((a) => `${a.name} ${limits[a.id]} 条/天`).join("、")}）；点开修改`
+    : "默认不限制；点开按平台配置";
+  const rows = plats
+    .map((a) => {
+      const limit = limits[a.id] ?? 0;
+      const used = usedMap[a.id] ?? 0;
+      const badge =
+        limit > 0
+          ? `<span class="pill ${used >= limit ? "warn" : ""}" title="今日已发布或排队 ${used} 条，上限 ${limit} 条">${used}/${limit}</span>`
+          : used > 0
+            ? `<span class="muted"><small>今日 ${used}</small></span>`
+            : "";
+      return `<label class="limit-row">
+        <span class="n">${esc(a.name)}</span>
+        ${badge}
+        <input type="number" class="num daily-limit-input" data-daily-limit="${a.id}" min="0" max="999" value="${limit || ""}" placeholder="不限" />
+      </label>`;
+    })
+    .join("");
+  return `<details class="promo-fold" id="daily-limits-fold" data-settings-fold="dailyLimits" ${dailyLimitsOpen ? "open" : ""}>
+    <summary>各平台每日发布上限 <small class="muted">${esc(summaryNote)}</small></summary>
+    <div class="promo-scroll">
+      <div class="limit-head">
+        <small class="muted">按自然日统计，视频和文章合计；留空或填 0 表示不限制。达到上限后，定时发布自动跳过该平台（其他平台照常发），手动发布也会拦截。</small>
+        ${limited.length ? `<button class="ghost sm" data-act="reset-daily-limits">全部清空</button>` : ""}
+      </div>
+      <div class="limit-grid">${rows}</div>
+    </div>
+  </details>`;
+}
 
 const accents: [string, string][] = [
   ["", "樱粉"],
@@ -169,6 +222,7 @@ export function renderSettings() {
         <label class="setting">
           <span class="label"><strong>小红书引用笔记</strong><small>填自己一篇笔记的标题，每篇笔记发布时都「引用」它；找不到时照常发布，任务步骤里会注明</small></span>
           <input type="text" class="setting-text" data-setting="quote" value="${esc(st.quote ?? "")}" placeholder="不引用" /></label>
+        ${dailyLimitsSection(info)}
       </div>
       ${promoSection(info)}
       <div class="section">
@@ -258,6 +312,7 @@ export async function saveSettings(change: (s: SettingsInfo) => void) {
   const info = await attempt(() => Settings.save(next.settings, next.openAtLogin));
   if (info) {
     state.settings = info;
+    state.dailyUsed = info.dailyUsed ?? state.dailyUsed;
     applyLook(info);
   }
   triggerRender();
@@ -286,6 +341,16 @@ export function handleSettingsChange(cb: HTMLInputElement) {
   const platform = cb.dataset.collection;
   if (platform) {
     return void saveSettings((s) => (s.settings.collections = { ...s.settings.collections, [platform]: cb.value.trim() }));
+  }
+  const limitPlat = cb.dataset.dailyLimit;
+  if (limitPlat) {
+    const n = Math.max(0, Math.min(999, Math.round(Number(cb.value)) || 0));
+    return void saveSettings((s) => {
+      const next = { ...(s.settings.dailyLimits ?? {}) };
+      if (n > 0) next[limitPlat] = n;
+      else delete next[limitPlat];
+      s.settings.dailyLimits = next;
+    });
   }
   const field = cb.dataset.imp;
   if (field) {

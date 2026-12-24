@@ -35,6 +35,7 @@ import { bindDragDrop, moveMaterial, pendingSection, readSchedule, refreshSchedu
 import {
   applyLook,
   handleSettingsChange,
+  openDailyLimits,
   previewSettingsInput,
   renderSettings,
   saveImport,
@@ -103,6 +104,17 @@ function render() {
   renderBadge();
 }
 
+const typingInEditor = () => {
+  const el = document.activeElement;
+  return !!el?.closest("#editor") && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
+};
+
+async function refreshDailyUsed() {
+  const prev = JSON.stringify(state.dailyUsed);
+  state.dailyUsed = (await Publisher.dailyUsed()) ?? {};
+  return JSON.stringify(state.dailyUsed) !== prev;
+}
+
 function setView(v: View) {
   state.view = v;
   document.querySelectorAll<HTMLButtonElement>(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
@@ -116,9 +128,21 @@ function setView(v: View) {
   );
   if (v === "schedule") void refreshSchedule();
   if (v === "data" || v === "settings") void refreshStats();
+  if (v === "settings") {
+    void Settings.get().then((info) => {
+      state.settings = info;
+      state.dailyUsed = info.dailyUsed ?? {};
+      if (state.view === "settings") render();
+    });
+  }
   if (v === "topics") void attempt(loadRadar).then(() => state.view === "topics" && render());
   if (v === "reports") void attempt(loadReports).then(() => state.view === "reports" && render());
-  if (v === "library") void refreshFolders();
+  if (v === "library") {
+    void refreshFolders();
+    void refreshDailyUsed().then((changed) => {
+      if (changed && state.view === "library" && !typingInEditor()) render();
+    });
+  }
 }
 
 registerNav({ render, setView });
@@ -148,6 +172,17 @@ events.taskUpdated.on((t) => {
     toast(`${platformName(t.platform)} 发布成功`);
     const m = state.materials.find((x) => x.id === t.materialId);
     if (m && !m.published?.[t.platform]) m.published = { ...m.published, [t.platform]: t.updatedAt };
+  }
+  if (moved) {
+    void refreshDailyUsed().then((changed) => {
+      if (!changed) return;
+      if (state.view === "settings") {
+        if (state.settings) state.settings.dailyUsed = state.dailyUsed;
+        render();
+      } else if (state.view === "library" && !typingInEditor()) {
+        render();
+      }
+    });
   }
   if (state.view === "library") {
     if (moved || !patchTaskRow(t)) refreshLibraryTasks();
@@ -311,6 +346,7 @@ view.addEventListener("click", async (e) => {
     if (!saved) return;
     putMaterial(saved);
     state.tasks = await Publisher.tasks();
+    await refreshDailyUsed();
     return render();
   }
   if (d.done) {
@@ -336,6 +372,7 @@ view.addEventListener("click", async (e) => {
     if (!sure) return;
     if (!(await attempt(() => Publisher.delete(d.delTask!).then(() => true)))) return;
     state.tasks = state.tasks.filter((t) => t.id !== d.delTask);
+    await refreshDailyUsed();
     if (state.view === "library") refreshLibraryTasks();
     else render();
     return renderBadge();
@@ -533,6 +570,12 @@ view.addEventListener("click", async (e) => {
       }
       return;
     }
+    case "open-daily-limits":
+      openDailyLimits();
+      return;
+    case "reset-daily-limits":
+      if (!(await ask("清空所有平台的每日发布上限，全部恢复为不限制？", { title: "清空每日发布上限", ok: "全部清空" }))) return;
+      return saveSettings((s) => (s.settings.dailyLimits = {}));
     case "reset-look":
       if (!(await ask("主题色、风格、圆角、缩放和背景图片都恢复默认，深浅色不变。", { title: "恢复默认外观", ok: "恢复默认" }))) return;
       await attempt(() => Settings.clearBackground());
@@ -570,6 +613,7 @@ view.addEventListener("click", async (e) => {
     case "clear-tasks":
       await attempt(() => Publisher.clearFinished());
       state.tasks = await Publisher.tasks();
+      await refreshDailyUsed();
       return render();
   }
 });
@@ -585,6 +629,7 @@ view.addEventListener("click", async (e) => {
   Library.folders(),
   Settings.get(),
 ]);
+state.dailyUsed = state.settings?.dailyUsed ?? state.schedule?.dailyUsed ?? {};
 state.update = await Updates.state();
 await initLicense({ toast, ask, settingsShown: () => state.view === "settings" });
 applyLook(state.settings);

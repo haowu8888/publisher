@@ -16,6 +16,22 @@ export function renderSchedule() {
     ["video", "视频发布到"],
     ["article", "文章发布到"],
   ];
+  const limits = state.settings?.settings.dailyLimits ?? {};
+  const usedMap = info.dailyUsed ?? state.dailyUsed;
+  const limitPill = (id: string) => {
+    const cap = limits[id] ?? 0;
+    if (cap <= 0) return "";
+    const used = usedMap[id] ?? 0;
+    return `<span class="pill ${used >= cap ? "warn" : ""}" title="每日发布上限 ${cap} 条（视频和文章合计），今日已用 ${used} 条">限 ${used}/${cap}</span>`;
+  };
+  const checkedLimited = state.accounts.filter(
+    (a) => (limits[a.id] ?? 0) > 0 && kinds.some(([k]) => sc.platforms?.[k]?.includes(a.id)),
+  );
+  const limitNote = checkedLimited.length
+    ? `<div class="muted"><small>已启用每日上限（视频和文章合计）：${checkedLimited
+        .map((a) => `${esc(a.name)} ${usedMap[a.id] ?? 0}/${limits[a.id]}`)
+        .join("、")}，达到上限后定时发布自动跳过；<button class="link" data-act="open-daily-limits">修改上限</button></small></div>`
+    : `<div class="muted"><small>部分平台有每日发文上限（如企鹅号），可在 <button class="link" data-act="open-daily-limits">设置 → 各平台每日发布上限</button> 中配置，达到上限后定时发布自动跳过。</small></div>`;
   const notes = state.accounts
     .filter((a) => kinds.some(([k]) => sc.platforms?.[k]?.includes(a.id)))
     .flatMap((a) => [a.autoNote, a.loginNote].filter(Boolean).map((n) => `<div class="muted"><small>${esc(a.name)}：${esc(n!)}</small></div>`))
@@ -38,7 +54,7 @@ export function renderSchedule() {
                 .filter((a) => a.kinds.includes(k) && a.ready)
                 .map(
                   (a) => `<label class="plat"><input type="checkbox" data-kind="${k}" value="${a.id}" ${sc.platforms?.[k]?.includes(a.id) ? "checked" : ""} />
-                  <span class="name">${esc(a.name)}</span>${a.loggedIn ? `<span class="pill ok">已登录</span>` : `<span class="pill warn">未登录</span>`}</label>`,
+                  <span class="name">${esc(a.name)}</span>${a.loggedIn ? `<span class="pill ok">已登录</span>` : `<span class="pill warn">未登录</span>`}${limitPill(a.id)}</label>`,
                 )
                 .join("")}</div>
                 <small class="muted">都不勾就不定时发${kindLabel(k)}</small></div></div>`,
@@ -49,6 +65,7 @@ export function renderSchedule() {
             .map((o) => `<option value="${o}" ${o === (sc.statement ?? "") ? "selected" : ""}>${o || "不设置（没选声明的视频不发 B站）"}</option>`)
             .join("")}</select></div>
         ${notes}
+        ${limitNote}
         <div class="row"><button class="primary" data-act="save-schedule">保存设置</button>
           <button data-act="run-schedule" ${info.pending.length ? "" : "disabled"}>立即发布下一批</button></div>
       </div>
@@ -208,6 +225,7 @@ export function readSchedule() {
 
 export async function refreshSchedule() {
   state.schedule = await Scheduler.get();
+  state.dailyUsed = state.schedule.dailyUsed ?? {};
   if (state.view === "schedule") triggerRender();
   else renderBadge();
 }

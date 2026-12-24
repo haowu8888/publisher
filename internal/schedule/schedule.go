@@ -172,6 +172,19 @@ func Targets(sc store.Schedule, m store.Material) []string {
 	return out
 }
 
+// filterDailyLimit splits ids into platforms with remaining daily quota
+// today and those that have reached their configured daily limit.
+func filterDailyLimit(s *store.Store, st store.Settings, ids []string, now time.Time) (avail, limited []string) {
+	for _, id := range ids {
+		if limit := st.DailyLimit(id); limit > 0 && s.DailyUsed(id, now, true, "") >= limit {
+			limited = append(limited, id)
+			continue
+		}
+		avail = append(avail, id)
+	}
+	return avail, limited
+}
+
 // Run queues the next materials of the given kinds, or of all kinds, now,
 // in auto mode, and records what it did.
 func (x *Scheduler) Run(kinds ...store.Kind) store.Schedule {
@@ -182,13 +195,28 @@ func (x *Scheduler) Run(kinds ...store.Kind) store.Schedule {
 	}
 	now := time.Now()
 	sc := x.store.Schedule()
-	var done, failed []string
+	st := x.store.Settings()
+	var done, failed, skippedPlats, deferred []string
 	count := map[store.Kind]int{}
 	for _, m := range Pending(x.store, sc) {
 		if !slices.Contains(kinds, m.Kind) || count[m.Kind] >= max(sc.PerRun[m.Kind], 1) {
 			continue
 		}
-		if err := x.publish(m, sc, now); err != nil {
+		avail, limited := filterDailyLimit(x.store, st, Targets(sc, m), now)
+		for _, id := range limited {
+			name := id
+			if p := platforms.Get(id); p != nil {
+				name = p.Name
+			}
+			if !slices.Contains(skippedPlats, name) {
+				skippedPlats = append(skippedPlats, name)
+			}
+		}
+		if len(avail) == 0 {
+			deferred = append(deferred, "「"+m.Title+"」")
+			continue
+		}
+		if err := x.publish(m, sc, avail, now); err != nil {
 			failed = append(failed, fmt.Sprintf("「%s」%v", m.Title, err))
 			continue
 		}
@@ -198,6 +226,11 @@ func (x *Scheduler) Run(kinds ...store.Kind) store.Schedule {
 	result := "没有待发布的" + kindNames(kinds)
 	if len(done) > 0 {
 		result = "已加入发布：" + strings.Join(done, "、")
+		if len(skippedPlats) > 0 {
+			result += "；以下平台已达今日上限已跳过：" + strings.Join(skippedPlats, "、")
+		}
+	} else if len(deferred) > 0 {
+		result = fmt.Sprintf("以下平台已达今日上限（%s），%d 条%s留待下次", strings.Join(skippedPlats, "、"), len(deferred), kindNames(kinds))
 	}
 	if len(failed) > 0 {
 		result += "；未能加入：" + strings.Join(failed, "、")
@@ -231,9 +264,8 @@ func KindName(k store.Kind) string {
 	return "视频"
 }
 
-// publish queues m to its platforms and marks it as queued.
-func (x *Scheduler) publish(m store.Material, sc store.Schedule, now time.Time) error {
-	ids := Targets(sc, m)
+// publish queues m to ids and marks it as queued.
+func (x *Scheduler) publish(m store.Material, sc store.Schedule, ids []string, now time.Time) error {
 	// Baijiahao takes the statement too, though without one it publishes.
 	if m.Statement == "" && (slices.Contains(ids, "bilibili") || slices.Contains(ids, "baijiahao")) {
 		if _, err := x.store.UpdateMaterial(m.ID, func(m *store.Material) error {

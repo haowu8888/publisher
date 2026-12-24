@@ -344,3 +344,101 @@ func TestMoveMaterial(t *testing.T) {
 		t.Errorf("move next to a missing material: %v, order %s", err, order())
 	}
 }
+
+// TestDailyUsed checks combined video+article daily counting across pending,
+// running, review, succeeded, deleted, cleared and unpublished states.
+func TestDailyUsed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.json")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	yesterday := now.AddDate(0, 0, -1)
+
+	if st := s.Settings(); st.DailyLimit("qie") != 0 {
+		t.Fatalf("default limit = %d, want 0", st.DailyLimit("qie"))
+	}
+	for _, m := range []Material{
+		{ID: "v1", Kind: KindVideo},
+		{ID: "a1", Kind: KindArticle},
+		{ID: "a2", Kind: KindArticle},
+		{ID: "old", Kind: KindVideo, Published: map[string]time.Time{"qie": yesterday}},
+	} {
+		if err := s.PutMaterial(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Yesterday's publish does not count today.
+	if got := s.DailyUsed("qie", now, true, ""); got != 0 {
+		t.Fatalf("yesterday counted: got %d", got)
+	}
+	// Pending counts when includePending=true, not when false or excluded.
+	if err := s.AddTask(Task{ID: "t1", MaterialID: "v1", Platform: "qie", Status: StatusPending, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.DailyUsed("qie", now, true, ""); got != 1 {
+		t.Fatalf("pending included = %d, want 1", got)
+	}
+	if got := s.DailyUsed("qie", now, false, ""); got != 0 {
+		t.Fatalf("pending excluded = %d, want 0", got)
+	}
+	if got := s.DailyUsed("qie", now, true, "t1"); got != 0 {
+		t.Fatalf("task excluded = %d, want 0", got)
+	}
+	// Failed and canceled do not count.
+	if err := s.AddTask(Task{ID: "tf", MaterialID: "a1", Platform: "qie", Status: StatusFailed, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddTask(Task{ID: "tc", MaterialID: "a2", Platform: "qie", Status: StatusCanceled, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.DailyUsed("qie", now, true, ""); got != 1 {
+		t.Fatalf("failed/canceled counted: got %d", got)
+	}
+	// Succeeding t1 records DailyPublished, which survives deleting both the
+	// material and the finished task.
+	if _, err := s.UpdateTask("t1", func(t *Task) { t.Status = StatusSuccess }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteMaterials("v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearFinishedTasks(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.DailyUsed("qie", now, false, ""); got != 1 {
+		t.Fatalf("after deleting material and clearing tasks = %d, want 1", got)
+	}
+	// Reopening keeps DailyPublished.
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s2.DailyUsed("qie", now, false, ""); got != 1 {
+		t.Fatalf("after reopen = %d, want 1", got)
+	}
+	// Review task today counts; yesterday's review task does not.
+	if err := s2.AddTask(Task{ID: "tr1", MaterialID: "a1", Platform: "qie", Status: StatusReview, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.AddTask(Task{ID: "trOld", MaterialID: "a2", Platform: "qie", Status: StatusReview, UpdatedAt: yesterday}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s2.DailyUsed("qie", now, true, ""); got != 2 {
+		t.Fatalf("success + today's review = %d, want 2", got)
+	}
+	// Unpublish removes the count for that material.
+	if _, err := s2.UpdateTask("tr1", func(t *Task) { t.Status = StatusSuccess }); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s2.Unpublish("a1", "qie"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s2.DailyUsed("qie", now, true, ""); got != 1 {
+		t.Fatalf("after unpublish = %d, want 1", got)
+	}
+	if usage := s2.DailyUsage(now); usage["qie"] != 1 {
+		t.Fatalf("DailyUsage = %v, want qie=1", usage)
+	}
+}

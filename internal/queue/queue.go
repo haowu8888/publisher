@@ -35,6 +35,7 @@ type Queue struct {
 
 	wake chan struct{}
 
+	addMu   sync.Mutex
 	mu      sync.Mutex
 	running string
 	cancel  context.CancelFunc
@@ -89,9 +90,29 @@ func New(s *store.Store, b *browser.Browser, shotDir string, onUpdate func(store
 	return q
 }
 
+// checkDailyLimit refuses a publish when platformID has reached its
+// configured daily limit on today's local date.
+func (q *Queue) checkDailyLimit(platformID string, includePending bool, excludeTaskID string) error {
+	limit := q.store.Settings().DailyLimit(platformID)
+	if limit <= 0 {
+		return nil
+	}
+	used := q.store.DailyUsed(platformID, time.Now(), includePending, excludeTaskID)
+	if used < limit {
+		return nil
+	}
+	name := platformID
+	if p := platforms.Get(platformID); p != nil {
+		name = p.Name
+	}
+	return fmt.Errorf("%s已达今日发布上限（%d/%d），请明天再试或在设置中调整", name, used, limit)
+}
+
 // Add queues a task for each platform, or none if one of them refuses the
 // material.
 func (q *Queue) Add(materialID string, platformIDs []string, mode store.Mode) ([]store.Task, error) {
+	q.addMu.Lock()
+	defer q.addMu.Unlock()
 	m, err := q.store.Material(materialID)
 	if err != nil {
 		return nil, err
@@ -99,7 +120,13 @@ func (q *Queue) Add(materialID string, platformIDs []string, mode store.Mode) ([
 	if err := q.allowed(); err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
+	var ids []string
 	for _, id := range platformIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
 		p := platforms.Get(id)
 		if p == nil {
 			return nil, fmt.Errorf("未知平台 %q", id)
@@ -110,9 +137,13 @@ func (q *Queue) Add(materialID string, platformIDs []string, mode store.Mode) ([
 		if err := p.Allow(m, mode); err != nil {
 			return nil, err
 		}
+		if err := q.checkDailyLimit(id, true, ""); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
 	}
 	var tasks []store.Task
-	for _, id := range platformIDs {
+	for _, id := range ids {
 		t := store.Task{
 			ID: store.NewID(), MaterialID: m.ID, Title: m.Title, Kind: m.Kind, Platform: id, Mode: mode,
 			Status: store.StatusPending, Step: "排队中",
@@ -131,12 +162,18 @@ func (q *Queue) Add(materialID string, platformIDs []string, mode store.Mode) ([
 
 // Retry queues a finished task again.
 func (q *Queue) Retry(id string) error {
+	q.addMu.Lock()
+	defer q.addMu.Unlock()
 	tasks := q.store.Tasks()
 	if i := slices.IndexFunc(tasks, func(t store.Task) bool { return t.ID == id }); i >= 0 {
-		if _, err := q.store.Material(tasks[i].MaterialID); err != nil {
+		t := tasks[i]
+		if _, err := q.store.Material(t.MaterialID); err != nil {
 			return errors.New("素材已删除，不能重试")
 		}
 		if err := q.allowed(); err != nil {
+			return err
+		}
+		if err := q.checkDailyLimit(t.Platform, true, t.ID); err != nil {
 			return err
 		}
 	}
@@ -370,6 +407,9 @@ func (q *Queue) publish(ctx context.Context, t store.Task) (string, error) {
 		}
 	}
 	if err := p.Allow(m, t.Mode); err != nil {
+		return "", err
+	}
+	if err := q.checkDailyLimit(t.Platform, false, t.ID); err != nil {
 		return "", err
 	}
 	if p.Cookie != "" {

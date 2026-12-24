@@ -159,6 +159,10 @@ type Settings struct {
 	// Collections are the collections (合集) materials join, by platform
 	// id, unless they name their own.
 	Collections map[string]string `json:"collections,omitempty"`
+	// DailyLimits caps how many publishes a day (local date, videos and
+	// articles together) each platform allows, by platform id; 0 or omitted
+	// means no limit.
+	DailyLimits map[string]int `json:"dailyLimits,omitempty"`
 	// Original declares Xiaohongshu notes original (原创声明).
 	Original bool `json:"original,omitempty"`
 	// Quote is the title of the account's note that Xiaohongshu notes
@@ -303,6 +307,24 @@ func (st Settings) Collection(m Material, platform string) string {
 	return c
 }
 
+// DailyLimit returns the configured daily publish limit for platform, or 0
+// when unlimited.
+func (st Settings) DailyLimit(platform string) int {
+	if n := st.DailyLimits[platform]; n > 0 {
+		return n
+	}
+	return 0
+}
+
+// PublishedRecord remembers that a material succeeded on a platform at At,
+// so daily limits stay accurate even if both the material and its task are
+// deleted on the same day.
+type PublishedRecord struct {
+	Platform   string    `json:"platform"`
+	MaterialID string    `json:"materialId"`
+	At         time.Time `json:"at"`
+}
+
 type data struct {
 	Materials []Material         `json:"materials"`
 	Tasks     []Task             `json:"tasks"`
@@ -318,6 +340,9 @@ type data struct {
 	Imported []string `json:"imported,omitempty"`
 	// PromoTurn counts the publishes the promo lines take turns by.
 	PromoTurn int `json:"promoTurn,omitempty"`
+	// DailyPublished keeps recent successful publishes for daily limit
+	// counting even after materials and tasks are cleaned up.
+	DailyPublished []PublishedRecord `json:"dailyPublished,omitempty"`
 }
 
 // ErrNotFound is returned for an unknown id.
@@ -413,6 +438,7 @@ func Open(path string) (*Store, error) {
 	for _, m := range s.d.Materials {
 		s.markImported(m)
 	}
+	s.pruneDailyPublished(time.Now())
 	return s, nil
 }
 
@@ -674,11 +700,147 @@ func (s *Store) UpdateTask(id string, fn func(*Task)) (Task, error) {
 	t.UpdatedAt = time.Now()
 	if t.Status == StatusSuccess {
 		s.markPublished(*t)
+		s.recordDailyPublished(*t)
 	}
 	if old.Step, old.UpdatedAt = t.Step, t.UpdatedAt; old == *t {
 		return *t, nil
 	}
 	return *t, s.save()
+}
+
+// recordDailyPublished remembers a successful task for daily limit counting
+// and drops records older than 7 days.
+func (s *Store) recordDailyPublished(t Task) {
+	if t.Platform == "" || t.UpdatedAt.IsZero() {
+		return
+	}
+	key := t.MaterialID
+	if key == "" {
+		key = "task:" + t.ID
+	}
+	s.pruneDailyPublished(t.UpdatedAt)
+	if !slices.ContainsFunc(s.d.DailyPublished, func(r PublishedRecord) bool {
+		return r.Platform == t.Platform && r.MaterialID == key && sameLocalDay(r.At, t.UpdatedAt)
+	}) {
+		s.d.DailyPublished = append(s.d.DailyPublished, PublishedRecord{
+			Platform:   t.Platform,
+			MaterialID: key,
+			At:         t.UpdatedAt,
+		})
+	}
+}
+
+func (s *Store) pruneDailyPublished(now time.Time) {
+	cutoff := now.AddDate(0, 0, -7)
+	s.d.DailyPublished = slices.DeleteFunc(s.d.DailyPublished, func(r PublishedRecord) bool {
+		return r.At.IsZero() || r.At.Before(cutoff)
+	})
+}
+
+func sameLocalDay(a, b time.Time) bool {
+	if a.IsZero() || b.IsZero() {
+		return false
+	}
+	a = a.In(b.Location())
+	y1, m1, d1 := a.Date()
+	y2, m2, d2 := b.Date()
+	return y1 == y2 && m1 == m2 && d1 == d2
+}
+
+// DailyUsed returns how many publishes platform has used on now's local day
+// (videos and articles combined). When includePending is true, queued tasks
+// count as reserved quota; excludeTaskID omits that task (such as a running
+// task checking its own quota).
+func (s *Store) DailyUsed(platform string, now time.Time, includePending bool, excludeTaskID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.dailyUsedKeys(platform, now, includePending, excludeTaskID))
+}
+
+// DailyUsage returns today's publish count (including queued, running and
+// today's review tasks) for every platform with at least one publish.
+func (s *Store) DailyUsage(now time.Time) map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[string]map[string]struct{}{}
+	add := func(platform, key string) {
+		if platform == "" || key == "" {
+			return
+		}
+		if seen[platform] == nil {
+			seen[platform] = map[string]struct{}{}
+		}
+		seen[platform][key] = struct{}{}
+	}
+	for _, r := range s.d.DailyPublished {
+		if sameLocalDay(r.At, now) {
+			add(r.Platform, r.MaterialID)
+		}
+	}
+	for _, m := range s.d.Materials {
+		for p, at := range m.Published {
+			if sameLocalDay(at, now) {
+				add(p, m.ID)
+			}
+		}
+	}
+	for _, t := range s.d.Tasks {
+		key := t.MaterialID
+		if key == "" {
+			key = "task:" + t.ID
+		}
+		switch t.Status {
+		case StatusSuccess, StatusReview:
+			if sameLocalDay(t.UpdatedAt, now) {
+				add(t.Platform, key)
+			}
+		case StatusPending, StatusRunning:
+			add(t.Platform, key)
+		}
+	}
+	out := map[string]int{}
+	for p, keys := range seen {
+		if len(keys) > 0 {
+			out[p] = len(keys)
+		}
+	}
+	return out
+}
+
+func (s *Store) dailyUsedKeys(platform string, now time.Time, includePending bool, excludeTaskID string) map[string]struct{} {
+	keys := map[string]struct{}{}
+	for _, r := range s.d.DailyPublished {
+		if r.Platform == platform && sameLocalDay(r.At, now) {
+			keys[r.MaterialID] = struct{}{}
+		}
+	}
+	for _, m := range s.d.Materials {
+		if at, ok := m.Published[platform]; ok && sameLocalDay(at, now) {
+			keys[m.ID] = struct{}{}
+		}
+	}
+	for _, t := range s.d.Tasks {
+		if t.ID == excludeTaskID || t.Platform != platform {
+			continue
+		}
+		key := t.MaterialID
+		if key == "" {
+			key = "task:" + t.ID
+		}
+		switch t.Status {
+		case StatusSuccess, StatusReview:
+			if sameLocalDay(t.UpdatedAt, now) {
+				keys[key] = struct{}{}
+			}
+		case StatusRunning:
+			keys[key] = struct{}{}
+		case StatusPending:
+			if includePending {
+				keys[key] = struct{}{}
+			}
+		}
+	}
+	return keys
 }
 
 // markPublished records that t's material went out to t's platform, unless
@@ -714,6 +876,9 @@ func (s *Store) Unpublish(id, platform string) (Material, []Task, error) {
 	m := &s.d.Materials[i]
 	m.Published = maps.Clone(m.Published)
 	delete(m.Published, platform)
+	s.d.DailyPublished = slices.DeleteFunc(s.d.DailyPublished, func(r PublishedRecord) bool {
+		return r.Platform == platform && r.MaterialID == id
+	})
 	var changed []Task
 	for j := range s.d.Tasks {
 		if t := &s.d.Tasks[j]; t.MaterialID == id && t.Platform == platform && t.Status == StatusSuccess {
@@ -794,7 +959,9 @@ func (s *Store) UpdateSchedule(fn func(*Schedule)) (Schedule, error) {
 func (s *Store) Settings() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.d.Settings
+	st := s.d.Settings
+	st.DailyLimits = maps.Clone(st.DailyLimits)
+	return st
 }
 
 // NextPromoTurn counts a publish and returns its turn, which picks the

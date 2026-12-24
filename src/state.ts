@@ -26,6 +26,7 @@ export const state = {
   folders: [] as FolderInfo[],
   showFolders: false,
   settings: null as SettingsInfo | null,
+  dailyUsed: {} as Record<string, number>,
   update: null as UpdateState | null,
   stats: null as StatsInfo | null,
   // How the 数据 page orders and filters its works.

@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +111,55 @@ func TestPending(t *testing.T) {
 	}
 	if ids := Targets(sc, store.Material{Kind: store.KindArticle, CoverPath: "c.jpg"}); !equal(ids, []string{"douyin", "weixin-mp"}) {
 		t.Errorf("Targets for an article with a cover = %v", ids)
+	}
+}
+
+func TestFilterDailyLimit(t *testing.T) {
+	s, err := store.Open(t.TempDir() + "/data.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	st := store.Settings{DailyLimits: map[string]int{"qie": 1}}
+	if err := s.SetSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	// Before any publish today, qie is available.
+	avail, limited := filterDailyLimit(s, st, []string{"qie", "kuaishou"}, now)
+	if !equal(avail, []string{"qie", "kuaishou"}) || len(limited) != 0 {
+		t.Fatalf("before publish: avail=%v limited=%v", avail, limited)
+	}
+	// After 1 publish today on qie, qie is skipped while kuaishou remains.
+	if err := s.AddTask(store.Task{ID: "t1", MaterialID: "m1", Platform: "qie", Status: store.StatusPending, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	avail, limited = filterDailyLimit(s, st, []string{"qie", "kuaishou"}, now)
+	if !equal(avail, []string{"kuaishou"}) || !equal(limited, []string{"qie"}) {
+		t.Fatalf("after 1 publish: avail=%v limited=%v", avail, limited)
+	}
+	// When qie is the only target, avail is empty so the material stays pending.
+	avail, limited = filterDailyLimit(s, st, []string{"qie"}, now)
+	if len(avail) != 0 || !equal(limited, []string{"qie"}) {
+		t.Fatalf("qie only: avail=%v limited=%v", avail, limited)
+	}
+	// When qie is the only target and already full, Scheduler.Run leaves
+	// the material pending and reports why in LastResult.
+	if err := s.PutMaterial(store.Material{ID: "a1", Kind: store.KindArticle, Title: "测试文章标题一"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateSchedule(func(sc *store.Schedule) {
+		sc.Platforms = map[store.Kind][]string{store.KindArticle: {"qie"}}
+		sc.PerRun = map[store.Kind]int{store.KindArticle: 1}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	x := &Scheduler{store: s, onRun: func(store.Schedule) {}}
+	sc := x.Run(store.KindArticle)
+	if !strings.Contains(sc.LastResult, "企鹅号") || !strings.Contains(sc.LastResult, "留待下次") {
+		t.Fatalf("LastResult = %q, want deferred daily limit note", sc.LastResult)
+	}
+	if m, _ := s.Material("a1"); !m.ScheduledAt.IsZero() {
+		t.Fatalf("deferred material was marked ScheduledAt = %v", m.ScheduledAt)
 	}
 }
 
