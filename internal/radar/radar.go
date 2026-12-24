@@ -231,7 +231,7 @@ func (r *Radar) Run(ctx context.Context, now time.Time) bool {
 		r.st.s.LastError = err.Error()
 		log.Println("radar:", err)
 	}
-	r.st.save(time.Now())
+	r.st.save(now)
 	r.st.mu.Unlock()
 	return true
 }
@@ -567,7 +567,7 @@ func (r *Radar) scoreBatch(ctx context.Context, b []pending, names map[string]st
 			}
 		}
 	}
-	return r.st.save(time.Now())
+	return r.st.save(now)
 }
 
 // history gives the model the account's best and worst played works of the
