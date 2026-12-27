@@ -1,12 +1,12 @@
 package platforms
 
 import (
-	"github.com/go-rod/rod/lib/proto"
 	"testing"
 	"time"
 
 	"publisher/internal/activity"
-	"publisher/internal/browser"
+
+	"github.com/go-rod/rod/lib/proto"
 )
 
 func TestActivityFeeds(t *testing.T) {
@@ -17,12 +17,7 @@ func TestActivityFeeds(t *testing.T) {
 	}
 }
 func TestCheckActivityForm(t *testing.T) {
-	b := browser.NewHeadless(t.TempDir())
-	defer b.Close()
-	rb, err := b.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
+	rb := dayuTestBrowser(t)
 	page, err := rb.Page(proto.TargetCreateTarget{})
 	if err != nil {
 		t.Fatal(err)
