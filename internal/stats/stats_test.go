@@ -119,7 +119,7 @@ func TestPruneExpiredStats(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 100 days later: ancient is still within KeepDays (180), but its May gain (>40d) is pruned
+	// 100 days later: ancient is still within KeepDays (180), but its May gain (>GainDays) is pruned
 	// even though ancient is no longer returned in the recent read list.
 	t1 := t0.AddDate(0, 0, 100)
 	mid := Work{ID: "mid", PublishedAt: t1.Add(-time.Hour), Metrics: Metrics{Views: 20}}

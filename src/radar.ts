@@ -87,6 +87,10 @@ export function updateRadarStatus(): boolean {
 
 export const radarBusy = () => !!s.info?.running;
 
+export function invalidateReports() {
+  s.reports = null;
+}
+
 export async function loadReports() {
   s.reports = (await Radar.reports()).filter((r): r is Report => !!r);
   if (!s.openReports) {
@@ -524,7 +528,7 @@ function collect() {
 export function reportsPage() {
   const reps = s.reports ?? [];
   const allOpen = reps.length > 0 && reps.every((r) => s.openReports?.has(r.week));
-  const head = `<div class="view-head"><h2>周报</h2><span class="muted"><small>每周一早上生成上一周的</small></span>
+  const head = `<div class="view-head"><h2>周报</h2><span class="muted"><small>每周一生成上周数据，仅统计定时任务勾选的平台</small></span>
     ${reps.length > 0 ? `<button class="ghost" data-ract="toggle-rep-empty" title="切换是否显示本周无新增也无粉丝数据的平台">${s.repShowEmpty ? "隐藏空平台" : "显示全部平台"}</button>` : ""}
     ${reps.length > 1 ? `<button class="ghost" data-ract="toggle-all-reports">${allOpen ? "全部收起" : "全部展开"}</button>` : ""}
     <button data-ract="report" ${s.making ? "disabled" : ""}>${s.making ? "正在生成，约半分钟…" : "生成近 7 天复盘"}</button></div>`;
@@ -557,7 +561,7 @@ function reportCard(r: Report) {
   const badge = r.week === "recent" ? `<span class="tag on">近 7 天实时复盘</span>` : `<span class="tag">周报</span>`;
   const body = open
     ? `<div class="stat-cards kpis kpis-4">
-      <div class="stat-card"><div class="stat-name">新增播放</div><div class="stat-num">${count(st.totalViews)}</div><div class="stat-delta">${st.totalViewsWeekBefore == null ? "上周无数据" : `上周 ${count(st.totalViewsWeekBefore)}`}${deltaPill(st.totalViews, st.totalViewsWeekBefore)}</div></div>
+      <div class="stat-card"><div class="stat-name">新增播放和阅读</div><div class="stat-num">${count(st.totalViews)}</div><div class="stat-delta">${st.totalViewsWeekBefore == null ? "上周无数据" : `上周 ${count(st.totalViewsWeekBefore)}`}${deltaPill(st.totalViews, st.totalViewsWeekBefore)}</div></div>
       <div class="stat-card"><div class="stat-name">净涨粉</div><div class="stat-num">${signed(gained)}</div><div class="stat-delta">${activePlats.length} 个活跃平台</div></div>
       <div class="stat-card"><div class="stat-name">作品发布</div><div class="stat-num">${st.published.videos + st.published.articles}</div><div class="stat-delta">视频 ${st.published.videos} · 图文 ${st.published.articles}</div></div>
       <div class="stat-card"><div class="stat-name">互动与选题</div><div class="stat-num">${count(totalLikes + totalComments)}<small> 互动</small></div><div class="stat-delta">赞 ${count(totalLikes)} · 评 ${count(totalComments)} · 选题完成 ${st.topics.done}</div></div>
@@ -565,21 +569,27 @@ function reportCard(r: Report) {
     ${
       v
         ? `<div class="rv-summary">${esc(v.summary)}</div><div class="rv-cols">${rvCard("ok", "做得好的", v.highlights)}${rvCard("warn", "要注意的", v.concerns)}${rvCard("info", "下周建议", v.next)}</div>`
-        : `<p class="muted"><small>没有生成文字复盘（雷达设置里没选周报用的模型，或模型出错）。</small></p>`
+        : r.adjusted
+          ? '<p class="muted"><small>已按当前勾选的平台和修正后的统计口径重算，原文字复盘可能引用旧数据，已隐藏。</small></p>'
+          : `<p class="muted"><small>没有生成文字复盘（雷达设置里没选周报用的模型，或模型出错）。</small></p>`
     }
     <div class="r-split even">
       <div>
         <div class="r-sec-head"><h4>各平台明细 <small class="muted">${plats.length}${!s.repShowEmpty && plats.length < st.platforms.length ? ` / ${st.platforms.length}` : ""} 个</small></h4></div>
-        <div class="stats-scroll scroll-box short" data-scroll="rep-plat-${esc(r.week)}"><table class="stats-table"><thead><tr><th>平台</th><th class="num">新增播放</th><th class="num">上周</th><th class="num">涨粉</th><th class="num">粉丝</th></tr></thead><tbody>${plats
+        ${plats.some(p => p.playsIncomplete) ? '<p class="muted"><small>微博历史视频播放记录不完整，合计仅含已记录的播放和图文阅读。</small></p>' : ""}
+        <div class="stats-scroll scroll-box short" data-scroll="rep-plat-${esc(r.week)}"><table class="stats-table"><thead><tr><th>平台</th><th class="num">新增合计</th><th class="num">上周合计</th><th class="num">涨粉</th><th class="num">粉丝</th></tr></thead><tbody>${plats
           .map((p) => {
             const pct = p.views > 0 ? Math.max(4, Math.round((p.views / maxViews) * 100)) : 0;
+            const plays = p.views - p.reads;
+            const video = p.playsIncomplete && !plays ? "—" : count(plays);
+            const details = p.unsplit ? "暂无分类明细" : `播放 ${video} · 阅读 ${count(p.reads)}`;
             const tip = p.likes || p.comments ? `点赞 ${p.likes} · 评论 ${p.comments}` : "";
-            return `<tr title="${esc(tip)}"><td>${esc(p.name)}</td><td class="num"><div>${count(p.views)}${deltaPill(p.views, p.viewsWeekBefore)}</div>${pct ? `<div class="mini-bar"><span style="width:${pct}%"></span></div>` : ""}</td><td class="num muted">${p.viewsWeekBefore == null ? "—" : count(p.viewsWeekBefore)}</td><td class="num ${p.followersGained && p.followersGained > 0 ? "up" : p.followersGained && p.followersGained < 0 ? "down" : ""}">${p.followersGained == null ? "—" : signed(p.followersGained)}</td><td class="num">${p.followers == null ? "—" : count(p.followers)}</td></tr>`;
+            return `<tr title="${esc(tip)}"><td>${esc(p.name)}</td><td class="num"><div>${count(p.views)}${p.playsIncomplete ? "" : deltaPill(p.views, p.viewsWeekBefore)}</div><div class="cell-s muted">${details}</div>${pct ? `<div class="mini-bar"><span style="width:${pct}%"></span></div>` : ""}</td><td class="num muted">${p.viewsWeekBefore == null ? "—" : count(p.viewsWeekBefore)}</td><td class="num ${p.followersGained && p.followersGained > 0 ? "up" : p.followersGained && p.followersGained < 0 ? "down" : ""}">${p.followersGained == null ? "—" : signed(p.followersGained)}</td><td class="num">${p.followers == null ? "—" : count(p.followers)}</td></tr>`;
           })
           .join("")}</tbody></table></div>
       </div>
       <div>
-        <div class="r-sec-head"><h4>播放增长最多 <small class="muted">${st.topWorks.length} 条</small></h4><small class="muted">选题：选中 ${st.topics.picked} · 做完 ${st.topics.done} · 排除 ${st.topics.dismissed}</small></div>
+        <div class="r-sec-head"><h4>播放和阅读增长最多 <small class="muted">${st.topWorks.length} 条</small></h4><small class="muted">选题：选中 ${st.topics.picked} · 做完 ${st.topics.done} · 排除 ${st.topics.dismissed}</small></div>
         ${
           st.topWorks.length
             ? `<div class="scroll-box short" data-scroll="rep-top-${esc(r.week)}"><ol class="top-works">${st.topWorks
@@ -588,11 +598,11 @@ function reportCard(r: Report) {
                   return `<li><span class="rank ${i < 3 ? `top${i + 1}` : ""}">${i + 1}</span><div class="tw-body"><div class="tw-row"><span class="tw-kind ${w.video ? "video" : "article"}">${w.video ? "视频" : "图文"}</span><span class="tw-t">${esc(w.title)}</span><span class="tw-num">+${count(w.gained)}</span></div><div class="tw-sub"><div class="mini-bar"><span style="width:${pct}%"></span></div><small class="muted">累计 ${count(w.views)}</small></div></div></li>`;
                 })
                 .join("")}</ol></div>`
-            : `<p class="muted"><small>本周暂无作品播放增长记录。</small></p>`
+            : `<p class="muted"><small>本周暂无播放或阅读增长记录。</small></p>`
         }
       </div>
     </div>`
-    : `<div class="rep-brief"><span class="pill">新增播放 ${count(st.totalViews)}</span><span class="pill ${gained > 0 ? "ok" : ""}">涨粉 ${signed(gained)}</span><span class="pill">发布 ${st.published.videos + st.published.articles} 篇</span>${v?.summary ? `<span class="muted rep-one">${esc(v.summary)}</span>` : ""}</div>`;
+    : `<div class="rep-brief"><span class="pill">新增播放和阅读 ${count(st.totalViews)}</span><span class="pill ${gained > 0 ? "ok" : ""}">涨粉 ${signed(gained)}</span><span class="pill">发布 ${st.published.videos + st.published.articles} 篇</span>${v?.summary ? `<span class="muted rep-one">${esc(v.summary)}</span>` : ""}</div>`;
   return `<div class="section report">
     <div class="r-sec-head">
       <div class="row">${badge}<h3>${md(st.from)}–${md(st.until)} <small class="muted">${partial ? `数据从 ${md(st.dataSince!)} 起 · ` : ""}生成于 ${esc(when(r.createdAt))}</small></h3></div>

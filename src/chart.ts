@@ -51,7 +51,7 @@ export function drawBars(box: HTMLElement, month: Day[], names: Record<string, s
   };
   const step = Math.max(1, Math.floor((month.length - 1) / 5));
   const labels = [...new Set([...Array.from({ length: 6 }, (_, k) => Math.min(month.length - 1, k * step)), month.length - 1])];
-  box.innerHTML = `<svg class="bars" viewBox="0 0 ${W} ${H}" role="img" aria-label="近 30 天每日新增播放">
+  box.innerHTML = `<svg class="bars" viewBox="0 0 ${W} ${H}" role="img" aria-label="近 30 天每日新增播放和阅读">
     <defs>
       <linearGradient id="bar-grad" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.95"/>
@@ -78,7 +78,7 @@ export function drawBars(box: HTMLElement, month: Day[], names: Record<string, s
     const d = month[i];
     if (!d) return void (detail.innerHTML = "");
     const by = d.by.filter((x) => x.views > 0).sort((a, b) => b.views - a.views);
-    detail.innerHTML = `<b>${md(d.date)} 新增播放 ${count(d.views)}</b>${by
+    detail.innerHTML = `<b>${md(d.date)} 新增播放和阅读 ${count(d.views)}</b>${by
       .map((x) => `<span class="chip-sm">${esc(names[x.platform] ?? x.platform)} <b>${count(x.views)}</b></span>`)
       .join("")}${by.length ? "" : `<span class="muted">没有新增</span>`}`;
   };

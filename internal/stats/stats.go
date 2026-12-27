@@ -44,8 +44,10 @@ type Work struct {
 	// once matched.
 	MaterialID string `json:"materialId,omitempty"`
 	// Metrics are the latest counts, read at CheckedAt.
-	Metrics   Metrics   `json:"metrics"`
-	CheckedAt time.Time `json:"checkedAt"`
+	Metrics Metrics `json:"metrics"`
+	// ViewsPending marks a video whose old post reads cannot serve as a play baseline.
+	ViewsPending bool      `json:"viewsPending,omitempty"`
+	CheckedAt    time.Time `json:"checkedAt"`
 	// Marks are the counts at set ages after publishing, by Mark name, so
 	// works published at different times compare alike.
 	Marks map[string]Metrics `json:"marks,omitempty"`
@@ -57,13 +59,16 @@ type Work struct {
 // Gain is what a platform's works gained in a day: the sums of how much
 // each work's counts rose since the read before.
 type Gain struct {
-	Views    int64 `json:"views"`
+	Unsplit bool  `json:"unsplit,omitempty"`
+	Views   int64 `json:"views"`
+	// Reads is the article portion of Views.
+	Reads    int64 `json:"reads,omitempty"`
 	Likes    int64 `json:"likes"`
 	Comments int64 `json:"comments"`
 }
 
-// GainDays is how long a work keeps its gains by day.
-const GainDays = 40
+// Keep the twelve displayed weeks plus the current partial week.
+const GainDays = 13 * 7
 
 // KeepDays is how long works, daily gains and follower history are kept:
 // past the 60-day stats table and the radar's 120-day tag window.
@@ -106,7 +111,9 @@ type Run struct {
 
 // Data is everything the file holds.
 type Data struct {
-	Works map[string]*Work `json:"works"`
+	SplitViews     bool             `json:"splitViews"`
+	WeiboPlaysFrom string           `json:"weiboPlaysFrom,omitempty"`
+	Works          map[string]*Work `json:"works"`
 	// Followers are each platform's follower counts by local date,
 	// "2006-01-02", the last read of the day.
 	Followers map[string]map[string]int64 `json:"followers"`
@@ -153,6 +160,10 @@ func Open(path string) (*Store, error) {
 	if s.d.Daily == nil {
 		s.d.Daily = map[string]map[string]Gain{}
 	}
+	if !s.d.SplitViews {
+		s.restoreArticleReads()
+		s.d.SplitViews = true
+	}
 	return s, nil
 }
 
@@ -163,6 +174,9 @@ func (s *Store) Record(platform string, works []Work, followers int64, now time.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	today := now.Format(time.DateOnly)
+	if platform == "weibo" && s.d.WeiboPlaysFrom == "" {
+		s.d.WeiboPlaysFrom = today
+	}
 	// The platform's very first read only sets the base.
 	first := true
 	for _, w := range s.d.Works {
@@ -200,10 +214,16 @@ func (s *Store) Record(platform string, works []Work, followers int64, now time.
 		if old != nil {
 			w.MaterialID, w.Marks, w.Gains = old.MaterialID, old.Marks, old.Gains
 			g = Metrics{Views: max(0, w.Metrics.Views-old.Metrics.Views), Likes: max(0, w.Metrics.Likes-old.Metrics.Likes), Comments: max(0, w.Metrics.Comments-old.Metrics.Comments)}
+			if old.ViewsPending {
+				g.Views = 0
+			}
 		} else if !first && now.Sub(w.PublishedAt) <= freshAge {
 			g = w.Metrics
 		}
 		gain.Views += g.Views
+		if w.Kind == "article" {
+			gain.Reads += g.Views
+		}
 		gain.Likes += g.Likes
 		gain.Comments += g.Comments
 		if g.Views > 0 {
@@ -232,7 +252,11 @@ func (s *Store) Record(platform string, works []Work, followers int64, now time.
 			s.d.Daily[platform] = map[string]Gain{}
 		}
 		g := s.d.Daily[platform][today]
-		s.d.Daily[platform][today] = Gain{Views: g.Views + gain.Views, Likes: g.Likes + gain.Likes, Comments: g.Comments + gain.Comments}
+		g.Views += gain.Views
+		g.Reads += gain.Reads
+		g.Likes += gain.Likes
+		g.Comments += gain.Comments
+		s.d.Daily[platform][today] = g
 	}
 	if followers >= 0 {
 		if s.d.Followers[platform] == nil {
@@ -281,11 +305,13 @@ func (s *Store) Data() Data {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := Data{
-		Works:     make(map[string]*Work, len(s.d.Works)),
-		Followers: make(map[string]map[string]int64, len(s.d.Followers)),
-		Runs:      maps.Clone(s.d.Runs),
-		LastRun:   s.d.LastRun,
-		LastFull:  s.d.LastFull,
+		SplitViews:     s.d.SplitViews,
+		WeiboPlaysFrom: s.d.WeiboPlaysFrom,
+		Works:          make(map[string]*Work, len(s.d.Works)),
+		Followers:      make(map[string]map[string]int64, len(s.d.Followers)),
+		Runs:           maps.Clone(s.d.Runs),
+		LastRun:        s.d.LastRun,
+		LastFull:       s.d.LastFull,
 	}
 	for k, w := range s.d.Works {
 		c := *w

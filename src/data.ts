@@ -24,8 +24,10 @@ const firstDay = (r: Group) => {
 
 function workCell(w?: Work) {
   if (!w) return `<td class="num muted">—</td>`;
+  if (w.viewsPending) return '<td class="num muted" title="旧记录只有微博帖阅读数，重读后显示视频播放量">待重读</td>';
+  const metric = w.kind === "article" ? "阅读" : "播放";
   const m = w.metrics;
-  const tip = [`播放 ${m.views}`, `点赞 ${m.likes}`, `评论 ${m.comments}`, `分享 ${m.shares}`, `收藏 ${m.favorites}`];
+  const tip = [`${metric} ${m.views}`, `点赞 ${m.likes}`, `评论 ${m.comments}`, `分享 ${m.shares}`, `收藏 ${m.favorites}`];
   const marks: [string, string][] = [
     ["1d", "首日"],
     ["3d", "3 天"],
@@ -34,7 +36,7 @@ function workCell(w?: Work) {
   ];
   for (const [k, label] of marks) {
     const v = w.marks?.[k];
-    if (v) tip.push(`${label}播放 ${v.views}`);
+    if (v) tip.push(`${label}${metric} ${v.views}`);
   }
   tip.push(`读取于 ${timeText(w.checkedAt)}`);
   return `<td class="num" title="${esc(tip.join("\n"))}"><div class="cell-v">${count(m.views)}</div>${m.likes ? `<div class="cell-s muted">♥ ${count(m.likes)}</div>` : ""}</td>`;
@@ -87,7 +89,7 @@ export function statsTableMarkup(info: StatsInfo) {
       : `<div class="empty"><strong>还没有${kind === "video" ? "视频" : "文章"}数据</strong><span>定时发布跑完后会自动读取，也可以点右上角「立即读取」</span></div>`;
   }
   const maxViews = Math.max(1, ...rows.map(views));
-  return `<table class="stats-table"><thead><tr><th>作品</th><th>发布</th><th class="num">总播放</th><th class="num" title="发布一天后各平台的播放合计（只算那时读到过的）">首日</th>${cols
+  return `<table class="stats-table"><thead><tr><th>作品</th><th>发布</th><th class="num">${kind === "article" ? "总阅读" : "总播放"}</th><th class="num" title="发布一天后各平台的播放或阅读合计（只算那时读到过的）">首日</th>${cols
     .map((p) => `<th class="num">${esc(p.name)}</th>`)
     .join("")}</tr></thead><tbody>${rows
     .map((r) => {
@@ -136,6 +138,10 @@ export function renderData() {
   const kind = state.kind;
   const head = `<div class="view-head" id="data-head">${dataHeadInner(info)}</div>`;
   if (!info) return void (view.innerHTML = head);
+  if (!info.platforms.length) {
+    view.innerHTML = '<div class="view-head"><h2>数据</h2></div><div class="empty"><strong>定时任务里还没有勾选可读取数据的平台</strong></div>';
+    return;
+  }
   const { cards, active } = sortedPlatformCards(info);
   const n = (k: string) => info.groups.filter((r) => r.kind === k).length;
   const tab = (k: string, label: string) =>
@@ -228,12 +234,12 @@ function dailySection(info: StatsInfo) {
   return `<div class="section">
     <div class="stat-cards kpis kpis-4">
       <div class="stat-card"><div class="stat-name">总粉丝</div><div class="stat-num">${count(fans)}</div><div class="stat-delta ${fansDelta > 0 ? "up" : fansDelta < 0 ? "down" : ""}">${fansDelta ? `近 7 天 ${signed(fansDelta)}` : `${info.platforms.length} 个平台`}</div></div>
-      <div class="stat-card"><div class="stat-name">昨日新增播放</div><div class="stat-num">${any ? count(yesterday.views) : "—"}</div><div class="stat-delta">${esc(yesterday.date.slice(5))}${any ? deltaPill(yesterday.views, dayBefore.views) : ""}</div></div>
-      <div class="stat-card"><div class="stat-name">近 7 天新增播放</div><div class="stat-num">${any ? count(week) : "—"}</div><div class="stat-delta">含今天${any ? deltaPill(week, prevWeek) : ""}</div></div>
+      <div class="stat-card"><div class="stat-name">昨日新增播放和阅读</div><div class="stat-num">${any ? count(yesterday.views) : "—"}</div><div class="stat-delta">${esc(yesterday.date.slice(5))}${any ? deltaPill(yesterday.views, dayBefore.views) : ""}</div></div>
+      <div class="stat-card"><div class="stat-name">近 7 天新增播放和阅读</div><div class="stat-num">${any ? count(week) : "—"}</div><div class="stat-delta">含今天${any ? deltaPill(week, prevWeek) : ""}</div></div>
       <div class="stat-card"><div class="stat-name">近 30 天累计</div><div class="stat-num">${any ? count(monthViews) : "—"}</div><div class="stat-delta">${any ? `日均 ${count(avg)}` : `共 ${info.groups.length} 篇`}</div></div>
     </div>
     <div class="r-sec-head">
-      <h3>每日新增播放 <small class="muted">近 30 天，全部平台${any ? ` · 峰值 ${Number(peak.date.slice(5, 7))}/${Number(peak.date.slice(8, 10))}（${count(peak.views)}）` : ""}</small></h3>
+      <h3>每日新增播放和阅读 <small class="muted">近 30 天，定时任务勾选的平台${any ? ` · 峰值 ${Number(peak.date.slice(5, 7))}/${Number(peak.date.slice(8, 10))}（${count(peak.views)}）` : ""}</small></h3>
       <button class="ghost sm" data-act="toggle-data-daily">${state.dataDailyOpen ? "收起" : "展开"}</button>
     </div>
     ${
@@ -241,7 +247,7 @@ function dailySection(info: StatsInfo) {
         ? `<p class="muted"><small>图表已收起，点「展开」查看。</small></p>`
         : any
           ? `<div class="chart" id="daily-chart"></div>`
-          : `<p class="muted"><small>每次读取后和上一次比，算出各作品新增的播放；读取两次以上就有了。</small></p>`
+          : `<p class="muted"><small>每次读取后和上一次比，算出各作品新增的播放和阅读；读取两次以上就有了。</small></p>`
     }
   </div>`;
 }

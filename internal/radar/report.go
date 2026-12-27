@@ -12,6 +12,7 @@ import (
 
 // WeekData is what a review is made of, from the app's stats.
 type WeekData struct {
+	WeiboPlaysFrom string
 	// Names are the platforms read, by id.
 	Names     map[string]string
 	Daily     map[string]map[string]stats.Gain
@@ -31,9 +32,12 @@ type WeekWork struct {
 
 // PlatformWeek is a platform's week.
 type PlatformWeek struct {
+	Unsplit         bool   `json:"unsplit,omitempty"`
 	ID              string `json:"id"`
 	Name            string `json:"name"`
 	Views           int64  `json:"views"`
+	Reads           int64  `json:"reads"`
+	PlaysIncomplete bool   `json:"playsIncomplete,omitempty"`
 	ViewsWeekBefore *int64 `json:"viewsWeekBefore"`
 	Likes           int64  `json:"likes"`
 	Comments        int64  `json:"comments"`
@@ -83,10 +87,13 @@ type Review struct {
 // Report is a weekly review: Week is its key, the Monday it starts on, or
 // "recent" for the last seven days made on request.
 type Report struct {
-	Week      string    `json:"week"`
-	CreatedAt time.Time `json:"createdAt"`
-	Stats     WeekStats `json:"stats"`
-	Review    *Review   `json:"review"`
+	// SplitViews distinguishes snapshots made before video and article counts were separated.
+	SplitViews bool      `json:"splitViews,omitempty"`
+	Adjusted   bool      `json:"adjusted,omitempty"`
+	Week       string    `json:"week"`
+	CreatedAt  time.Time `json:"createdAt"`
+	Stats      WeekStats `json:"stats"`
+	Review     *Review   `json:"review"`
 }
 
 const dayLen = 24 * time.Hour
@@ -145,9 +152,12 @@ func (r *Radar) weekStats(from, until string, d WeekData) WeekStats {
 	sort.Strings(ids)
 	for _, id := range ids {
 		p := PlatformWeek{ID: id, Name: d.Names[id]}
+		p.PlaysIncomplete = id == "weibo" && (d.WeiboPlaysFrom == "" || d.WeiboPlaysFrom > from)
 		for _, day := range days {
 			g := d.Daily[id][day]
+			p.Unsplit = p.Unsplit || g.Unsplit
 			p.Views += g.Views
+			p.Reads += g.Reads
 			p.Likes += g.Likes
 			p.Comments += g.Comments
 		}
@@ -246,7 +256,7 @@ func (r *Radar) MakeReport(ctx context.Context, week, from, until string, d Week
 	if old := r.Report(week); old != nil && !force {
 		return old, nil
 	}
-	rep := &Report{Week: week, CreatedAt: now, Stats: r.weekStats(from, until, d)}
+	rep := &Report{Week: week, CreatedAt: now, Stats: r.weekStats(from, until, d), SplitViews: true}
 	if ask := r.asker("report"); ask != nil {
 		prompt := r.Settings().Prompts["report"]
 		if prompt == "" {
@@ -292,8 +302,8 @@ func (r *Radar) Reports() []*Report {
 
 // ReportPrompt is the built-in prompt the reviews are written with.
 const ReportPrompt = `你是一个中文 AI 科技自媒体的运营助手，账号在 B站、抖音、快手、小红书、视频号、公众号等平台同步发视频和图文。输入是一周的数据 JSON：
-- platforms：各平台本周新增播放（views，文章是阅读）、上一周的（viewsWeekBefore，null 表示没有数据）、点赞、评论、粉丝数和本周涨粉（followersGained；followersSince 不为空表示从那天才有数据）
-- topWorks：本周播放增长最多的作品；published：本周发了几条视频、几篇图文；topics：选题雷达本周被选中、做完、排除的选题数
+- platforms：只分析列出的平台。views 是本周新增播放和图文阅读合计，reads 是其中的图文阅读。playsIncomplete 为 true 表示缺少部分或全部视频播放记录，不能据此判断视频表现。viewsWeekBefore 是上周合计，null 表示没有数据。另有点赞、评论、粉丝数和本周涨粉（followersGained；followersSince 不为空表示从那天才有数据）
+- unsplit 为 true 表示播放和阅读无法拆分，只引用合计。topWorks：本周播放或阅读增长最多的作品；published：本周发了几条视频、几篇图文；topics：选题雷达本周被选中、做完、排除的选题数
 - dataSince：数据从哪天开始有（晚于 from 表示不是完整的一周）
 
 写一份简短的周复盘，只输出 JSON：

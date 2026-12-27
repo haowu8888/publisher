@@ -64,8 +64,6 @@ type Data struct {
 
 	mu        sync.Mutex
 	running   bool
-	platform  string
-	active    []string
 	activeIDs []string
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -125,13 +123,15 @@ type DayCount struct {
 
 // Info returns the stats of the works published in the last 60 days.
 func (d *Data) Info() StatsInfo {
-	data := d.stats.Data()
-	d.mu.Lock()
+	data, names := d.visibleStats()
 	st := d.store.Settings()
-	info := StatsInfo{Running: d.running, Platform: d.platform, Active: slices.Clone(d.activeIDs), LastRun: data.LastRun, Auto: !st.NoStats, Daily: map[string]map[string]stats.Gain{}}
+	d.mu.Lock()
+	progress := d.progress(names)
 	d.mu.Unlock()
+	info := StatsInfo{Running: progress.Running, Platform: progress.Platform, Active: progress.Active, LastRun: data.LastRun,
+		Auto: !st.NoStats, Daily: map[string]map[string]stats.Gain{}, Platforms: []PlatformStats{}}
 	for _, p := range platforms.All {
-		if p.Stats == nil {
+		if names[p.ID] == "" {
 			continue
 		}
 		ps := PlatformStats{ID: p.ID, Name: p.Name, Run: data.Runs[p.ID], Followers: []DayCount{}}
@@ -165,13 +165,8 @@ func (d *Data) Info() StatsInfo {
 
 // weekData is what the radar's weekly review is made of.
 func (d *Data) weekData() radar.WeekData {
-	data := d.stats.Data()
-	w := radar.WeekData{Names: map[string]string{}, Daily: data.Daily, Followers: data.Followers}
-	for _, p := range platforms.All {
-		if p.Stats != nil {
-			w.Names[p.ID] = p.Name
-		}
-	}
+	data, names := d.visibleStats()
+	w := radar.WeekData{Names: names, Daily: data.Daily, Followers: data.Followers, WeiboPlaysFrom: data.WeiboPlaysFrom}
 	for _, g := range groupWorks(stats.Sorted(data.Works), d.store.Materials()) {
 		ww := radar.WeekWork{Title: g.Title, Video: g.Kind == string(store.KindVideo), PublishedAt: g.PublishedAt, Gains: map[string]int64{}}
 		for _, x := range g.Works {
@@ -333,7 +328,9 @@ func (d *Data) Collect() error {
 // CollectFailed reads only the platforms whose last read failed or never
 // ran, in the background.
 func (d *Data) CollectFailed() error {
+	names := d.selectedPlatforms()
 	list := failedStatsPlatforms(d.stats.Data().Runs)
+	list = slices.DeleteFunc(list, func(p *platforms.Platform) bool { return names[p.ID] == "" })
 	if len(list) == 0 {
 		return errors.New("没有失败或未读取的平台")
 	}
@@ -468,20 +465,18 @@ func (d *Data) platformStatsSummary(p *platforms.Platform) *PlatformStats {
 }
 
 func (d *Data) markActive(p *platforms.Platform, on bool) {
+	names := d.selectedPlatforms()
 	d.mu.Lock()
 	if on {
 		if !slices.Contains(d.activeIDs, p.ID) {
 			d.activeIDs = append(d.activeIDs, p.ID)
-			d.active = append(d.active, p.Name)
 		}
 	} else {
 		d.activeIDs = slices.DeleteFunc(d.activeIDs, func(x string) bool { return x == p.ID })
-		d.active = slices.DeleteFunc(d.active, func(x string) bool { return x == p.Name })
 	}
-	d.platform = strings.Join(d.active, "、")
-	prog := StatsProgressInfo{Running: d.running, Platform: d.platform, Active: slices.Clone(d.activeIDs)}
+	prog := d.progress(names)
 	d.mu.Unlock()
-	if !on {
+	if !on && names[p.ID] != "" {
 		prog.Updated = d.platformStatsSummary(p)
 	}
 	StatsProgress.Broadcast(prog)
@@ -498,7 +493,7 @@ func isSerialStats(id string) bool {
 func (d *Data) collect(ctx context.Context, list []*platforms.Platform, lookback time.Duration) {
 	defer func() {
 		d.mu.Lock()
-		d.running, d.platform, d.active, d.activeIDs, d.cancel, d.done = false, "", nil, nil, nil, nil
+		d.running, d.activeIDs, d.cancel, d.done = false, nil, nil, nil
 		d.mu.Unlock()
 		StatsUpdated.Broadcast(d.Info())
 		if d.onRead != nil {
@@ -550,6 +545,9 @@ func (d *Data) collect(ctx context.Context, list []*platforms.Platform, lookback
 }
 
 func (d *Data) collectOne(ctx context.Context, p *platforms.Platform, since time.Time) error {
+	if p.ID == "weibo" && d.stats.NeedsWeiboBaseline() {
+		since = time.Now().Add(-statsShown)
+	}
 	works, followers, err := p.ReadStats(ctx, d.browser, since)
 	if err != nil {
 		if errors.Is(err, platforms.ErrNotLoggedIn) {

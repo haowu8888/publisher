@@ -21,6 +21,7 @@ import { Accounts, Data, Library, Publisher, Scheduler, Settings, Updates, event
 import { initPromo, promoClick } from "./promo";
 import {
   initRadar,
+  invalidateReports,
   loadRadar,
   loadReports,
   radarClick,
@@ -509,6 +510,8 @@ view.addEventListener("click", async (e) => {
       const info = await attempt(() => Scheduler.save(readSchedule()));
       if (!info) return;
       state.schedule = info;
+      state.stats = null;
+      invalidateReports();
       toast(info.schedule.enabled ? "已保存，定时发布已启用" : "已保存，定时发布未启用");
       return render();
     }

@@ -239,7 +239,7 @@ func (x *Radar) TestModel(ctx context.Context, m radar.Model) ModelTest {
 }
 
 // Reports lists the weekly reviews, the latest first.
-func (x *Radar) Reports() []*radar.Report { return x.r.Reports() }
+func (x *Radar) Reports() []*radar.Report { return x.r.ReportsFor(x.data.weekData()) }
 
 // MakeReport makes a review of the last seven days now.
 func (x *Radar) MakeReport(ctx context.Context) (*radar.Report, error) {

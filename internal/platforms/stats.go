@@ -726,35 +726,6 @@ func statsQie(ctx context.Context, b *browser.Browser, since time.Time) ([]stats
 	}`, since)
 }
 
-func statsWeibo(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
-	return evalStats(ctx, b, "https://weibo.com/", `async (since) => {
-		`+statsNum+`
-		for (let i = 0; i < 20 && !window.$CONFIG?.user; i++) await new Promise((r) => setTimeout(r, 500));
-		const uid = window.$CONFIG?.user?.idstr;
-		if (!uid) throw new Error("没有读到微博的用户 id");
-		const works = [];
-		let sinceId = "";
-		for (let page = 1; page <= 10; page++) {
-			const r = await (await fetch("/ajax/statuses/mymblog?uid=" + uid + "&page=" + page + "&feature=0" + (sinceId ? "&since_id=" + sinceId : ""))).json();
-			const list = r.data?.list || [];
-			for (const m of list) {
-				const text = m.text_raw || "";
-				const article = text.match(/《(.+?)》/);
-				const video = m.page_info?.object_type === "video";
-				works.push({
-					id: m.idstr, title: !video && article && /头条文章/.test(text) ? article[1] : firstLine(text), text, kind: video ? "video" : "article",
-					url: "https://weibo.com/" + uid + "/" + m.mblogid, time: Math.floor(Date.parse(m.created_at) / 1000),
-					views: m.reads_count || 0, likes: m.attitudes_count || 0, comments: m.comments_count || 0, shares: m.reposts_count || 0,
-				});
-			}
-			if (!list.length || works.at(-1).time < since) break;
-			sinceId = r.data?.since_id || "";
-		}
-		const info = await (await fetch("/ajax/profile/info?uid=" + uid)).json();
-		return JSON.stringify({works, followers: info.data?.user?.followers_count ?? window.$CONFIG.user.followers_count ?? -1});
-	}`, since)
-}
-
 func statsDayu(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
 	return evalStats(ctx, b, "https://mp.dayu.com/dashboard/index", `async (since) => {
 		`+statsNum+`

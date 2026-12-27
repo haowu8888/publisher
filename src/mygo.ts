@@ -69,7 +69,9 @@ export interface FolderInfo {
 }
 
 export interface Gain {
+  unsplit?: boolean;
   views: number;
+  reads?: number;
   likes: number;
   comments: number;
 }
@@ -207,9 +209,12 @@ export interface PlatformStats {
 }
 
 export interface PlatformWeek {
+  unsplit?: boolean;
   id: string;
   name: string;
   views: number;
+  reads: number;
+  playsIncomplete?: boolean;
   viewsWeekBefore: number | null;
   likes: number;
   comments: number;
@@ -309,6 +314,8 @@ export interface RadarProgressInfo {
 }
 
 export interface Report {
+  splitViews?: boolean;
+  adjusted?: boolean;
   week: string;
   createdAt: string;
   stats: WeekStats;
@@ -665,6 +672,7 @@ export interface Work {
   publishedAt: string;
   materialId?: string;
   metrics: Metrics;
+  viewsPending?: boolean;
   checkedAt: string;
   marks?: Record<string, Metrics>;
   gains?: Record<string, number>;
