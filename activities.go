@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -30,6 +31,7 @@ type ActivityInfo struct {
 	Stage   string                      `json:"stage"`
 	Error   string                      `json:"error"`
 	Updated int64                       `json:"updated"`
+	Ignored map[string]bool             `json:"ignored"`
 }
 
 func newActivities(path string, d *Data, r *radar.Radar) (*Activities, error) {
@@ -50,7 +52,7 @@ func (x *Activities) Info() ActivityInfo {
 	x.mu.Lock()
 	stage := x.stage
 	x.mu.Unlock()
-	out := ActivityInfo{Policy: c.Policy, Stage: stage, Error: c.Error, Updated: c.Updated, Matches: map[string][]activity.Match{}, Items: []activity.Campaign{}, Sources: []activity.Source{}, Entries: []activity.Entry{}}
+	out := ActivityInfo{Policy: c.Policy, Stage: stage, Error: c.Error, Updated: c.Updated, Matches: map[string][]activity.Match{}, Items: []activity.Campaign{}, Sources: []activity.Source{}, Entries: []activity.Entry{}, Ignored: map[string]bool{}}
 	for _, id := range ids {
 		src := platforms.ActivitySource(id)
 		src.Checked, src.Error = c.Sources[id].Checked, c.Sources[id].Error
@@ -59,6 +61,9 @@ func (x *Activities) Info() ActivityInfo {
 	for _, a := range c.Items {
 		if slices.Contains(ids, a.Platform) {
 			out.Items = append(out.Items, a)
+			if c.Ignored[a.ID] {
+				out.Ignored[a.ID] = true
+			}
 		}
 	}
 	for _, e := range c.Entries {
@@ -70,10 +75,28 @@ func (x *Activities) Info() ActivityInfo {
 	for _, v := range x.data.store.Materials() {
 		rank, ok := c.Matches[v.ID]
 		if ok && rank.Fingerprint == activity.Version(activity.Summary(v), items) {
-			out.Matches[v.ID] = rank.Matches
+			out.Matches[v.ID] = slices.DeleteFunc(slices.Clone(rank.Matches), func(m activity.Match) bool { return c.Ignored[m.ID] })
 		}
 	}
 	return out
+}
+
+func (x *Activities) Ignore(id string, ignored bool) error {
+	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+		if !slices.ContainsFunc(c.Items, func(a activity.Campaign) bool { return a.ID == id }) {
+			return c, errors.New("活动已下架")
+		}
+		c.Ignored = maps.Clone(c.Ignored)
+		if c.Ignored == nil {
+			c.Ignored = map[string]bool{}
+		}
+		if ignored {
+			c.Ignored[id] = true
+		} else {
+			delete(c.Ignored, id)
+		}
+		return c, nil
+	})
 }
 
 func (x *Activities) Configure(p activity.Policy) error {

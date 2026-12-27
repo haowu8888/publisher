@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"slices"
 	"time"
 
 	"publisher/internal/activity"
@@ -128,7 +129,8 @@ func (x *Activities) merge(src activity.Source, items []activity.Campaign) error
 		kept := []activity.Campaign{}
 		seen := map[string]bool{}
 		for _, a := range c.Items {
-			if a.Custom || a.Platform != src.Platform {
+			keepHidden := c.Ignored[a.ID] && !slices.ContainsFunc(items, func(item activity.Campaign) bool { return item.ID == a.ID && item.Active(src.Checked) })
+			if a.Custom || a.Platform != src.Platform || keepHidden {
 				kept = append(kept, a)
 				seen[a.ID] = true
 			}

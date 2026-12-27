@@ -1,6 +1,7 @@
 package platforms
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -8,6 +9,27 @@ import (
 
 	"github.com/go-rod/rod/lib/proto"
 )
+
+func TestBjhActivityExtraConditions(t *testing.T) {
+	a := activity.Campaign{Name: "热爆趣创赛", Topic: "热爆趣创赛"}
+	const intro = "热爆趣创赛\n带话题#热爆趣创赛#发表你对热点内容的独家解读，就有机会赢取奖励！"
+	if err := checkBjhRules(intro, a); err != nil {
+		t.Fatalf("editorial wording blocked ordinary entry: %v", err)
+	}
+	for rule, want := range map[string]string{
+		"视频必须独家投稿":  "独家投稿",
+		"报名后方可投稿":   "报名",
+		"作品时长至少30秒": "时长至少",
+		"仅限原创视频":    "原创",
+	} {
+		if err := checkBjhRules(intro+"\n"+rule, a); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", rule, err)
+		}
+	}
+	if err := checkBjhRules("热爆趣创赛\n#热爆趣创赛", a); err == nil {
+		t.Fatal("topic listed without a submission instruction")
+	}
+}
 
 func TestActivityFeeds(t *testing.T) {
 	body := `{"data":{"list":[{"id":"1605745","task_name":"视频挑战","task_subtitle":"分享工具","start_time":1798041600,"remain_time":600,"has_perm":1,"article_type":["video"],"topic_list":[{"title":"知识分享"}]},{"id":"999","task_name":"文章征集","article_type":["news"],"has_perm":1}]}}`

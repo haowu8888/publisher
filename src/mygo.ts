@@ -30,6 +30,7 @@ export interface ActivityInfo {
   stage: string;
   error: string;
   updated: number;
+  ignored: Record<string, boolean>;
 }
 
 export interface ActivitySource {
@@ -1193,6 +1194,9 @@ export const Activities = {
   },
   confirm(task: string, accepted: boolean): Promise<void> {
     return call("Activities.Confirm", task, accepted);
+  },
+  ignore(id: string, ignored: boolean): Promise<void> {
+    return call("Activities.Ignore", id, ignored);
   },
   info(): Promise<ActivityInfo> {
     return call("Activities.Info");

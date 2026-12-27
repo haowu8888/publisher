@@ -82,6 +82,7 @@ type Catalog struct {
 	Entries []Entry            `json:"entries"`
 	Updated int64              `json:"updated"`
 	Error   string             `json:"error"`
+	Ignored map[string]bool    `json:"ignored,omitempty"`
 }
 
 type Store struct {

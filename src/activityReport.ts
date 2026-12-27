@@ -15,7 +15,8 @@ function overlap(a:Set<string>,b:string){
 const hints = (t:TopicView) => {
   const tokens = words(t.title+" "+t.summary+" "+(t.tag??""));
   const now = Date.now()/1000;
-  return (campaignData()?.items??[]).filter(a=>!a.blocked && a.method!=="track" && a.start<=now && (!a.end || a.end>now) && overlap(tokens,a.topic+" "+a.name));
+  const data = campaignData();
+  return (data?.items??[]).filter(a=>!data?.ignored?.[a.id] && !a.blocked && a.method!=="track" && a.start<=now && (!a.end || a.end>now) && overlap(tokens,a.topic+" "+a.name));
 };
 
 export const activityPlatforms = (t:TopicView) => new Set(hints(t).map(a=>a.platform)).size;

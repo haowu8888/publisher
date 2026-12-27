@@ -31,7 +31,7 @@ func (c Catalog) Plan(r Request) *Plan {
 		return nil
 	}
 	choice := r.Video.Activities[r.Platform]
-	if choice == Off {
+	if choice == Off || c.Ignored[choice] {
 		return nil
 	}
 	if choice != "" {
@@ -56,7 +56,7 @@ func (c Catalog) Plan(r Request) *Plan {
 func (c Catalog) best(r Request, matches []Match) *Plan {
 	var skip *Plan
 	for _, m := range matches {
-		if m.Score < c.Policy.Auto {
+		if m.Score < c.Policy.Auto || c.Ignored[m.ID] {
 			continue
 		}
 		i := slices.IndexFunc(c.Items, func(a Campaign) bool { return a.ID == m.ID && a.Platform == r.Platform })

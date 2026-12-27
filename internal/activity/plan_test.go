@@ -28,6 +28,16 @@ func TestCampaignSelection(t *testing.T) {
 	if tags := p.Tags(material.Tags); !slices.Equal(tags, []string{"开源项目", "AI"}) || material.Tags[0] != "AI" {
 		t.Fatalf("tags=%v", tags)
 	}
+	catalog.Ignored = map[string]bool{"b": true}
+	if p = catalog.Plan(request); p != nil {
+		t.Fatalf("ignored campaign auto-selected: %+v", p)
+	}
+	request.Video.Activities = map[string]string{"douyin": "b"}
+	if p = catalog.Plan(request); p != nil {
+		t.Fatalf("ignored required campaign stopped normal publishing: %+v", p)
+	}
+	request.Video.Activities = nil
+	catalog.Ignored = nil
 	request.Video.Title = "标题改了"
 	if p = catalog.Plan(request); p != nil {
 		t.Fatal("used stale model score")

@@ -44,7 +44,8 @@ export function campaignDialog(d:ActivityInfo,a?:Campaign){
  const sources=d.sources.filter(s=>supports(s.platform)&&(!a||s.platform===a.platform));
  if(!sources.length)return toast("请先在定时发布中勾选支持话题关联的视频平台",true);
  const actions={...(a?.publishURL?{link:"从官方视频投稿入口关联"}:{}),topic:"带指定话题（含已自行报名）",claim:"领取免费任务后带话题",signup:"免费报名后带话题"};
- dialog("确认活动规则",`
+ dialog("设置活动参加方式",`
+    <small class="muted">先看官方详情，填好话题、截止时间和投稿要求。保存后供后续视频发布时使用，参与结果在「参与记录」里查看。</small>
     <div class="row"><label>平台<select name="platform">${sources.map(s=>`<option value="${s.platform}">${esc(s.name)}</option>`).join("")}</select></label>
     <label>参与方式<select name="method">${Object.entries(actions).map(([k,v])=>`<option value="${k}" ${a?.method===k?"selected":""}>${v}</option>`).join("")}</select></label></div>
     <label>活动名称<input required name="name" value="${esc(a?.name??"")}" maxlength="128"></label>
