@@ -62,7 +62,11 @@ func ReadActivities(ctx context.Context, b *browser.Browser, id string) ([]activ
 		if err != nil {
 			return nil, err
 		}
-		return parseActivityFeed(src, got[cfg.match])
+		items, err := parseActivityFeed(src, got[cfg.match])
+		if err == nil && id == "baijiahao" {
+			items = readBjhRuleDetails(ctx, b, items)
+		}
+		return items, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, statsTimeout)
 	defer cancel()

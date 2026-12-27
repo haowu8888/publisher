@@ -28,10 +28,8 @@ function dialog(title:string, html:string, save:(form:FormData)=>Promise<void>){
 export function policyDialog(p:Policy){
   dialog("活动助手设置",`
     <label><input name="enabled" type="checkbox" ${p.enabled?"checked":""}> 自动读取、匹配并关联符合条件的活动</label>
-    <label>推荐分 <input type="number" name="suggest" min="1" max="100" required value="${p.suggest}"></label>
-    <label>自动参与分 <input type="number" name="auto" min="1" max="100" required value="${p.auto}"></label>
-    <small class="muted">使用选题打分模型分析视频标题、简介、标签和平台规则。每个平台选一个合适的活动。需要领取或报名的任务必须先确认规则，未核实的活动只推荐。</small>`,
-    async f=>Activities.configure({enabled:f.has("enabled"),auto:Number(f.get("auto")),suggest:Number(f.get("suggest"))}));
+    <small class="muted">先筛查官方投稿条件，再按内容相关性排序。发布时每个平台尝试最合适的活动，检查未通过时会尝试下一项。</small>`,
+    async f=>Activities.configure({enabled:f.has("enabled")}));
 }
 
 function deadline(s?:number){

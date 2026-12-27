@@ -51,7 +51,7 @@ func (x *Activities) analyze(only string) error {
 	for batch := range slices.Chunk(pending, batchSize) {
 		done += len(batch)
 		x.setStage(fmt.Sprintf("AI 匹配视频 · %d / %d", done, len(pending)))
-		result, err := activity.Assess(context.Background(), activity.Analyze(ask), activity.Batch{Items: items, Videos: batch, Minimum: c.Policy.Suggest})
+		result, err := activity.Assess(context.Background(), activity.Analyze(ask), activity.Batch{Items: items, Videos: batch})
 		if err != nil {
 			return err
 		}
@@ -72,32 +72,37 @@ func (x *Activities) storeRanks(result map[string]activity.Ranking) error {
 
 type activityQueue struct{ x *Activities }
 
-func (q activityQueue) Plan(ctx context.Context, t store.Task) *activity.Plan {
+func (q activityQueue) Plans(ctx context.Context, t store.Task) []activity.Plan {
 	x := q.x
 	m, err := x.data.store.Material(t.MaterialID)
 	if err != nil {
-		return &activity.Plan{Required: true, Note: err.Error()}
+		return []activity.Plan{{Required: true, Note: err.Error()}}
 	}
 	c := x.catalog.Read()
 	ids := x.ids()
-	r := activity.Request{Video: m, Platform: t.Platform, Platforms: ids, Now: time.Now()}
 	if !slices.Contains(ids, t.Platform) && m.Activities[t.Platform] == "" {
 		return nil
 	}
 	if c.Policy.Enabled && m.Activities[t.Platform] == "" {
+		if !slices.ContainsFunc(activity.Candidates(c, ids), func(a activity.Campaign) bool { return a.Platform == t.Platform }) {
+			return nil
+		}
 		if err := x.ensureMatch(ctx, m, c); err != nil {
-			return &activity.Plan{Note: "未匹配，继续普通发布：" + err.Error()}
+			return []activity.Plan{{Note: "活动匹配失败：" + err.Error()}}
 		}
 		c = x.catalog.Read()
 	}
-	p := c.Plan(r)
-	if p == nil || p.Note != "" {
-		return p
+	r := activity.Request{Video: m, Platform: t.Platform, Platforms: ids, Now: time.Now()}
+	plans := c.Plans(r)
+	for i := range plans {
+		p := &plans[i]
+		if p.Note == "" {
+			if err := mediaCheck(ctx, m.VideoPath, p.Offer); err != nil {
+				p.Note = err.Error()
+			}
+		}
 	}
-	if err := mediaCheck(ctx, m.VideoPath, p.Offer); err != nil {
-		p.Note = err.Error()
-	}
-	return p
+	return plans
 }
 
 func (x *Activities) ensureMatch(ctx context.Context, m store.Material, c activity.Catalog) error {
@@ -110,7 +115,7 @@ func (x *Activities) ensureMatch(ctx context.Context, m store.Material, c activi
 	if model == nil {
 		return errors.New("未配置选题打分模型")
 	}
-	result, err := activity.Assess(ctx, activity.Analyze(radar.NewAsker(*model)), activity.Batch{Items: items, Videos: []activity.Video{v}, Minimum: c.Policy.Suggest})
+	result, err := activity.Assess(ctx, activity.Analyze(radar.NewAsker(*model)), activity.Batch{Items: items, Videos: []activity.Video{v}})
 	if err != nil {
 		return err
 	}

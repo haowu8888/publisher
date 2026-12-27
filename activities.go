@@ -23,15 +23,16 @@ type Activities struct {
 }
 
 type ActivityInfo struct {
-	Policy  activity.Policy             `json:"policy"`
-	Sources []activity.Source           `json:"sources"`
-	Items   []activity.Campaign         `json:"items"`
-	Matches map[string][]activity.Match `json:"matches"`
-	Entries []activity.Entry            `json:"entries"`
-	Stage   string                      `json:"stage"`
-	Error   string                      `json:"error"`
-	Updated int64                       `json:"updated"`
-	Ignored map[string]bool             `json:"ignored"`
+	Policy    activity.Policy             `json:"policy"`
+	Sources   []activity.Source           `json:"sources"`
+	Items     []activity.Campaign         `json:"items"`
+	Matches   map[string][]activity.Match `json:"matches"`
+	Entries   []activity.Entry            `json:"entries"`
+	Stage     string                      `json:"stage"`
+	Error     string                      `json:"error"`
+	Updated   int64                       `json:"updated"`
+	Ignored   map[string]bool             `json:"ignored"`
+	Available map[string]bool             `json:"available"`
 }
 
 func newActivities(path string, d *Data, r *radar.Radar) (*Activities, error) {
@@ -52,7 +53,8 @@ func (x *Activities) Info() ActivityInfo {
 	x.mu.Lock()
 	stage := x.stage
 	x.mu.Unlock()
-	out := ActivityInfo{Policy: c.Policy, Stage: stage, Error: c.Error, Updated: c.Updated, Matches: map[string][]activity.Match{}, Items: []activity.Campaign{}, Sources: []activity.Source{}, Entries: []activity.Entry{}, Ignored: map[string]bool{}}
+	out := ActivityInfo{Policy: c.Policy, Stage: stage, Error: c.Error, Updated: c.Updated, Matches: map[string][]activity.Match{}, Items: []activity.Campaign{}, Sources: []activity.Source{}, Entries: []activity.Entry{}, Ignored: map[string]bool{}, Available: map[string]bool{}}
+	now := time.Now()
 	for _, id := range ids {
 		src := platforms.ActivitySource(id)
 		src.Checked, src.Error = c.Sources[id].Checked, c.Sources[id].Error
@@ -61,6 +63,9 @@ func (x *Activities) Info() ActivityInfo {
 	for _, a := range c.Items {
 		if slices.Contains(ids, a.Platform) {
 			out.Items = append(out.Items, a)
+			if c.Availability(a, now) == "" {
+				out.Available[a.ID] = true
+			}
 			if c.Ignored[a.ID] {
 				out.Ignored[a.ID] = true
 			}
@@ -100,9 +105,6 @@ func (x *Activities) Ignore(id string, ignored bool) error {
 }
 
 func (x *Activities) Configure(p activity.Policy) error {
-	if p.Suggest < 1 || p.Auto < p.Suggest || p.Auto > 100 {
-		return errors.New("请保证 1 ≤ 推荐分 ≤ 自动参与分 ≤ 100")
-	}
 	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
 		c.Policy = p
 		return c, nil

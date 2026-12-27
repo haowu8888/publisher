@@ -31,6 +31,7 @@ export interface ActivityInfo {
   error: string;
   updated: number;
   ignored: Record<string, boolean>;
+  available: Record<string, boolean>;
 }
 
 export interface ActivitySource {
@@ -75,6 +76,8 @@ export interface Campaign {
   remaining?: number;
   joined: boolean;
   blocked: string;
+  ruleNote?: string;
+  rulesChecked?: boolean;
   custom: boolean;
   minSeconds: number;
   maxSeconds: number;
@@ -289,8 +292,6 @@ export interface PlatformWeek {
 
 export interface Policy {
   enabled: boolean;
-  auto: number;
-  suggest: number;
 }
 
 export interface Promo {

@@ -11,9 +11,9 @@ const now = () => Date.now() / 1000;
 const active = (a: Campaign) => a.start <= now() && (!a.end || now() < a.end);
 const date = (s: number) => new Date(s * 1000).toLocaleDateString("zh-CN");
 const ignored = (a: Campaign) => !!data?.ignored?.[a.id];
-const configured = (a: Campaign) => (a.custom || (a.platform==="baijiahao"&&a.method==="topic")) && !!a.topic && !a.blocked && !!a.end;
+const configured = (a: Campaign) => !!data?.available?.[a.id];
 const automatic = (a: Campaign) => configured(a) && !!data?.policy.enabled && !a.original && !ignored(a) && a.remaining !== 0;
-const method = (a: Campaign) => a.blocked || ({claim:"先领任务",signup:"先报名",track:"平台自动统计",link:"官方投稿入口",topic:"指定话题",manual:"需核对规则"}[a.method] ?? "待确认");
+const method = (a: Campaign) => a.blocked || a.ruleNote || ({claim:"先领任务",signup:"先报名",track:"平台自动统计",link:"官方投稿入口",topic:"指定话题",manual:"需核对规则"}[a.method] ?? "待确认");
 export const campaignData = () => data;
 
 export async function loadActivities() {
@@ -33,7 +33,7 @@ function candidates(a: Campaign) {
   return state.materials.flatMap(m => {
     if (m.kind !== "video" || m.published?.[a.platform]) return [];
     const match = d.matches[m.id]?.find(x => x.id === a.id);
-    return match && match.score >= d.policy.suggest ? [{m, ...match}] : [];
+    return match ? [{m, ...match}] : [];
   }).sort((a,b) => b.score - a.score);
 }
 
@@ -49,11 +49,11 @@ function card(a: Campaign) {
     <div class="r-sec-head"><span class="pill info">${esc(platformName(a.platform))}</span>
     <small class="${soon ? "ac-soon" : "muted"}">${a.end ? date(a.end) + " 截止" : "截止时间待核对"}</small></div>
     <h3>${esc(a.name)}</h3>
-    <div class="row"><span class="pill ${automatic(a) ? "ok" : ""}" title="${automatic(a)?"视频匹配达标后，发布前会核对活动条件，再添加话题或走官方投稿入口。":"请查看活动要求"}">${esc(badge)}</span><small>${esc(a.reward)}</small></div>
+    <div class="row"><span class="pill ${automatic(a) ? "ok" : ""}" title="${automatic(a)?"发布时按内容相关性排序，检查通过后参加其中一项。":"请查看活动要求"}">${esc(badge)}</span><small>${esc(a.reward)}</small></div>
     <small class="muted">${esc(details.join(" · "))}</small>
     ${a.rules ? `<details><summary>查看要求</summary><div class="ac-rules">${esc(a.rules)}</div></details>` : ""}
-    ${matches.length ? `<details><summary>可匹配 ${matches.length} 条视频 · 最高 ${matches[0]!.score}%</summary>
-      ${matches.map(x=>`<div class="ac-match"><button class="link" data-open="${esc(x.m.id)}">${x.score}% · ${esc(x.m.title)}</button><small class="muted">${esc(x.reason)}</small></div>`).join("")}</details>` : ""}
+    ${matches.length ? `<details><summary>可匹配 ${matches.length} 条视频</summary>
+      ${matches.map(x=>`<div class="ac-match"><button class="link" data-open="${esc(x.m.id)}">${esc(x.m.title)}</button><small class="muted">${esc(x.reason)}</small></div>`).join("")}</details>` : ""}
     <div class="row ac-actions">
       ${a.link ? `<button class="link" data-rlink="${esc(a.link)}">官方详情 ↗</button>` : ""}
       ${!hidden && !a.blocked && a.method !== "track" && supports(a.platform) ? `<button class="ghost sm" data-ac="edit" data-id="${esc(a.id)}">设置参加方式</button>` : ""}
@@ -111,14 +111,14 @@ export function renderActivities(){
   const d=data;
   if(!d) return void (view.innerHTML='<div class="empty">正在读取活动…</div>');
   const list=d.items.filter(a=>active(a)&&!ignored(a));
-  const stats=[["进行中",list.length],["已匹配视频",Object.values(d.matches).filter(ms=>ms?.some(m=>m.score>=d.policy.suggest)).length],["确认收录",d.entries.filter(e=>e.status==="confirmed").length],["三天内截止",list.filter(a=>a.end&&a.end-now()<3*86400).length]];
+  const stats=[["进行中",list.length],["已匹配视频",Object.values(d.matches).filter(ms=>ms?.length).length],["确认收录",d.entries.filter(e=>e.status==="confirmed").length],["三天内截止",list.filter(a=>a.end&&a.end-now()<3*86400).length]];
   const errors=d.sources.filter(s=>s.error).length;
   view.innerHTML=`<div class="view-head"><h2>活动助手</h2><small class="muted">${esc(d.stage || (d.updated ? new Date(d.updated*1000).toLocaleString("zh-CN") : "等待首次读取"))}</small>
     <button data-ac="policy">设置</button><button data-ac="edit">添加活动</button><button data-ac="match" ${d.stage?"disabled":""}>匹配素材</button><button class="primary" data-ac="refresh" ${d.stage?"disabled":""}>刷新活动</button></div>
     <div class="view-body">
     <div class="stat-cards kpis kpis-4">${stats.map(([k,n])=>`<div class="stat-card"><div class="stat-name">${k}</div><div class="stat-num">${n}</div></div>`).join("")}</div>
     <div class="ac-bar"><div class="segmented">${[["catalog","活动库"],["history","参与记录"],["sources","来源"+(errors?" · "+errors+" 个异常":"")]].map(([k,v])=>`<button class="${section===k?"active":""}" data-ac="tab" data-id="${k}">${v}</button>`).join("")}</div>
-    <small class="muted">${d.policy.enabled?"匹配 "+d.policy.auto+"% 起，发布前检查能否参加":"自动参与已关闭"} · ${d.sources.length} 个视频平台</small></div>
+    <small class="muted">${d.policy.enabled?"发布时优先参加最合适的活动":"自动参与已关闭"} · ${d.sources.length} 个视频平台</small></div>
     ${d.error?`<p class="err">${esc(d.error)}</p>`:""}
     ${section==="sources"?sources(d):section==="history"?history(d):tools(d)}</div>`;
   for(const id of ["ac-platform","ac-filter","ac-search"]) document.getElementById(id)?.addEventListener("input",updateGrid);
@@ -161,17 +161,18 @@ export async function activityClick(el:HTMLButtonElement){
 export function activityField(m:Material){
   const d=data;
   const list=d?.sources.filter(s=>supports(s.platform))??[];
-  const matches=(d?.matches[m.id]??[]).filter(x=>x.score>=(d?.policy.suggest??75));
-  return `<div class="field" id="material-activities"><label>活动参与</label><details class="ac-material"><summary>${matches.length?matches.length+" 个推荐":d?.policy.enabled?"自动匹配":"暂无推荐"} · ${Object.values(m.activities??{}).filter(x=>x&&x!=="off").length} 个平台已指定</summary>
+  const matches=d?.matches[m.id]??[];
+  const summary=matches.length?`${matches.length} 个候选活动`:d?.matches[m.id]?"暂无符合条件的活动":d?.policy.enabled?"待匹配活动":"自动参与已关闭";
+  return `<div class="field" id="material-activities"><label>活动参与</label><details class="ac-material"><summary>${summary} · ${Object.values(m.activities??{}).filter(x=>x&&x!=="off").length} 个平台已指定</summary>
     <small class="muted">自动模式匹配失败仍会正常发布。手动指定的活动未关联成功时停止提交。只调整该平台发布时的话题。</small>
     ${list.map(s=>{
       const pick=m.activities?.[s.platform]??"";
       const available=d!.items.filter(a=>a.platform===s.platform&&active(a)&&!ignored(a)&&configured(a));
-      const recommended=matches.filter(x=>x.score>=d!.policy.suggest&&d!.items.some(a=>a.platform===s.platform&&a.id===x.id));
+      const recommended=matches.filter(x=>d!.items.some(a=>a.platform===s.platform&&a.id===x.id));
       return `<div class="ac-choice"><span>${esc(s.name)}</span><select data-activity="${s.platform}"><option value="">跟随设置</option><option value="off" ${pick==="off"?"selected":""}>不参加</option>
         ${pick && pick!=="off" && !available.some(a=>a.id===pick)?`<option selected value="${esc(pick)}">${d!.ignored?.[pick]?"活动已隐藏，会跳过":"活动已不可用"}</option>`:""}
         ${available.map(a=>`<option value="${esc(a.id)}" ${a.id===pick?"selected":""}>必须参加 · ${esc(a.name)}</option>`).join("")}</select></div>
-        ${recommended.map(x=>`<small class="muted">${x.score}% · ${esc(d!.items.find(a=>a.id===x.id)!.name)} · ${esc(x.reason)}</small>`).join("")}`;
+        ${recommended.map(x=>`<small class="muted">${esc(d!.items.find(a=>a.id===x.id)!.name)} · ${esc(x.reason)}</small>`).join("")}`;
     }).join("")}
     ${d?.stage || d?.error ? `<small class="muted">${esc(d.stage || d.error)}</small>` : ""}
     <div class="row"><button data-ac="go">管理活动</button><button data-ac="match" data-id="${esc(m.id)}" ${d?.stage?"disabled":""}>保存并重新匹配</button></div></details></div>`;

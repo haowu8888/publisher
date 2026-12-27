@@ -17,10 +17,8 @@ import (
 )
 
 const (
-	AutoScore    = 90
-	SuggestScore = 75
-	Interval     = 6 * time.Hour
-	Day          = 24 * time.Hour
+	Interval = 6 * time.Hour
+	Day      = 24 * time.Hour
 )
 
 type Campaign struct {
@@ -39,6 +37,8 @@ type Campaign struct {
 	Remaining    *int   `json:"remaining,omitempty"`
 	Joined       bool   `json:"joined"`
 	Blocked      string `json:"blocked"`
+	RuleNote     string `json:"ruleNote,omitempty"`
+	RulesChecked bool   `json:"rulesChecked,omitempty"`
 	Custom       bool   `json:"custom"`
 	MinSeconds   int    `json:"minSeconds"`
 	MaxSeconds   int    `json:"maxSeconds"`
@@ -57,8 +57,6 @@ type Source struct {
 
 type Policy struct {
 	Enabled bool `json:"enabled"`
-	Auto    int  `json:"auto"`
-	Suggest int  `json:"suggest"`
 }
 
 type Entry struct {
@@ -92,7 +90,7 @@ type Store struct {
 }
 
 func Open(path string) (*Store, error) {
-	s := &Store{path: path, data: Catalog{Policy: Policy{Enabled: true, Auto: AutoScore, Suggest: SuggestScore}, Sources: map[string]Source{}, Matches: map[string]Ranking{}, Items: []Campaign{}, Entries: []Entry{}}}
+	s := &Store{path: path, data: Catalog{Policy: Policy{Enabled: true}, Sources: map[string]Source{}, Matches: map[string]Ranking{}, Items: []Campaign{}, Entries: []Entry{}}}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil

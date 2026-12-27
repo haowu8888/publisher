@@ -12,57 +12,55 @@ import (
 
 func TestCampaignSelection(t *testing.T) {
 	now := time.Now()
-	candidates := []Campaign{
-		{ID: "a", Name: "影像活动", Platform: "douyin", Topic: "摄影", End: now.Add(time.Hour).Unix(), Method: "topic", Custom: true},
+	campaigns := []Campaign{
+		{ID: "a", Name: "已过期", Platform: "douyin", Topic: "摄影", End: now.Add(-time.Hour).Unix(), Method: "topic", Custom: true},
 		{ID: "b", Name: "开源", Platform: "douyin", Topic: "开源项目", End: now.Add(time.Hour).Unix(), Method: "topic", Custom: true},
 		{ID: "k", Name: "快手开源", Platform: "kuaishou", Topic: "开源项目", End: now.Add(time.Hour).Unix(), Method: "topic", Custom: true},
+		{ID: "n", Name: "规则未确认", Platform: "douyin", Topic: "技术", End: now.Add(time.Hour).Unix(), Method: "claim"},
+		{ID: "c", Name: "技术科普", Platform: "douyin", Topic: "技术", End: now.Add(time.Hour).Unix(), Method: "topic", Custom: true},
 	}
-	material := store.Material{ID: "video", Kind: store.KindVideo, Title: "解析开源项目", Tags: []string{"AI", "开源项目"}}
-	catalog := Catalog{Items: candidates, Policy: Policy{Enabled: true, Auto: 90, Suggest: 75}, Matches: map[string]Ranking{}}
-	request := Request{Video: material, Platform: "douyin", Platforms: []string{"douyin", "kuaishou"}, Now: now}
-	catalog.Matches[material.ID] = Ranking{Version(Summary(material), Candidates(catalog, request.Platforms)), []Match{{"k", 99, "同题"}, {"b", 96, "开源"}, {"a", 74, "不相关"}}}
-	p := catalog.Plan(request)
-	if p == nil || p.Offer.ID != "b" || p.Required || p.Note != "" {
-		t.Fatalf("plan=%+v", p)
+	m := store.Material{ID: "video", Kind: store.KindVideo, Title: "解析开源项目", Tags: []string{"AI", "开源项目"}}
+	c := Catalog{Items: campaigns, Policy: Policy{Enabled: true}, Matches: map[string]Ranking{}}
+	request := Request{Video: m, Platform: "douyin", Platforms: []string{"douyin", "kuaishou"}, Now: now}
+	candidates := Candidates(c, request.Platforms)
+	if len(candidates) != 3 {
+		t.Fatalf("input candidates: %+v", candidates)
 	}
-	if tags := p.Tags(material.Tags); !slices.Equal(tags, []string{"开源项目", "AI"}) || material.Tags[0] != "AI" {
+	c.Matches[m.ID] = Ranking{Version(Summary(m), candidates), []Match{{"k", 99, "同题"}, {"b", 80, "开源"}, {"a", 100, "过期"}, {"n", 98, "未领任务"}, {"c", 60, "科普"}}}
+	plans := c.Plans(request)
+	if len(plans) != 2 || plans[0].Offer.ID != "b" || plans[1].Offer.ID != "c" {
+		t.Fatalf("plans=%+v", plans)
+	}
+	if tags := plans[0].Tags(m.Tags); !slices.Equal(tags, []string{"开源项目", "AI"}) || m.Tags[0] != "AI" {
 		t.Fatalf("tags=%v", tags)
 	}
-	catalog.Ignored = map[string]bool{"b": true}
-	if p = catalog.Plan(request); p != nil {
-		t.Fatalf("ignored campaign auto-selected: %+v", p)
-	}
+	c.Ignored = map[string]bool{"b": true}
 	request.Video.Activities = map[string]string{"douyin": "b"}
-	if p = catalog.Plan(request); p != nil {
-		t.Fatalf("ignored required campaign stopped normal publishing: %+v", p)
-	}
-	request.Video.Activities = nil
-	catalog.Ignored = nil
-	request.Video.Title = "标题改了"
-	if p = catalog.Plan(request); p != nil {
-		t.Fatal("used stale model score")
+	if c.Plans(request) != nil {
+		t.Fatal("ignored required campaign stopped normal publishing")
 	}
 }
 
 func TestRequiredCampaign(t *testing.T) {
 	now := time.Now()
-	a := Campaign{ID: "a", Name: "开源征集", Platform: "bilibili", Topic: "开源", End: now.Add(time.Hour).Unix(), Method: "topic", Custom: true}
+	a := Campaign{ID: "a", Name: "创意作品", Platform: "xiaohongshu", Topic: "AI新生", Rules: "展示过程，并带话题 #AI新生 #设计生长 #我的创意生长", End: now.Add(time.Hour).Unix(), Method: "topic", Custom: true}
 	c := Catalog{Items: []Campaign{a}}
-	r := Request{Video: store.Material{ID: "v", Kind: store.KindVideo, Activities: map[string]string{"bilibili": "a"}}, Platform: "bilibili", Platforms: []string{"bilibili"}, Now: now}
-	if p := c.Plan(r); p == nil || !p.Required || p.Note != "" {
-		t.Fatalf("required=%+v", p)
+	r := Request{Video: store.Material{ID: "v", Kind: store.KindVideo, Activities: map[string]string{"xiaohongshu": "a"}}, Platform: "xiaohongshu", Platforms: []string{"xiaohongshu"}, Now: now}
+	p := c.Plans(r)[0]
+	if !p.Required || p.Note != "" || !slices.Equal(p.Tags([]string{"AI新生", "AI"}), []string{"AI新生", "设计生长", "我的创意生长", "AI"}) {
+		t.Fatalf("required plan=%+v", p)
 	}
 	c.Entries = []Entry{{Material: "v", Campaign: "a", Status: "submitted"}}
-	if p := c.Plan(r); p == nil || p.Note != "该视频已投过此活动" {
+	if p := c.Plans(r)[0]; p.Note != "该视频已投过此活动" {
 		t.Fatalf("duplicate=%+v", p)
 	}
 	c.Entries = nil
 	r.Now = now.Add(2 * time.Hour)
-	if p := c.Plan(r); p == nil || p.Note != "活动未开始或已截止" {
+	if p := c.Plans(r)[0]; p.Note != "活动未开始或已截止" {
 		t.Fatalf("expired=%+v", p)
 	}
-	r.Video.Activities = map[string]string{"bilibili": Off}
-	if c.Plan(r) != nil {
+	r.Video.Activities = map[string]string{"xiaohongshu": Off}
+	if c.Plans(r) != nil {
 		t.Fatal("disabled video enrolled")
 	}
 }

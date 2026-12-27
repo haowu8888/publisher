@@ -12,7 +12,7 @@ import (
 )
 
 type Campaigns interface {
-	Plan(context.Context, store.Task) *activity.Plan
+	Plans(context.Context, store.Task) []activity.Plan
 	Log(activity.Entry) error
 }
 
@@ -28,39 +28,55 @@ func (q *Queue) post(ctx context.Context, t store.Task, d delivery) (string, err
 	if q.campaigns == nil || d.job.Material.Kind != store.KindVideo {
 		return d.note, d.target.Publish(ctx, q.browser, d.job)
 	}
-	plan := q.campaigns.Plan(ctx, t)
+	plans := q.campaigns.Plans(ctx, t)
+	job, plan := chooseActivity(d.job, plans, func(p activity.Plan, candidate store.Material) error {
+		return q.prepareActivity(ctx, d.target, p, candidate, d.job.Mode)
+	})
 	if plan == nil {
-		return d.note, d.target.Publish(ctx, q.browser, d.job)
+		return d.note, d.target.Publish(ctx, q.browser, job)
 	}
-	j := d.job
-	j.Report(plan.Describe())
-	candidate := j.Material
-	candidate.Tags = plan.Tags(j.Material.Tags)
-	if plan.Note == "" {
-		promo := q.store.Settings().Promo
-		if promo.Platforms[t.Platform] && t.Platform == "baijiahao" && !plan.Offer.Custom {
-			plan.Note = "活动要求无营销推广，该平台已启用引流语"
-		}
-	}
-	if plan.Note == "" {
-		if err := d.target.Allow(candidate, t.Mode); err != nil {
-			plan.Note = err.Error()
-		}
-	}
-	if plan.Note == "" {
-		if err := platforms.Enroll(ctx, q.browser, *plan, t.Mode); err != nil {
-			plan.Note = err.Error()
-		}
-	}
-	if plan.Note != "" && plan.Required {
+	if plan.Required && plan.Note != "" {
 		return q.activityResult(t, d, *plan, errors.New(plan.Describe()))
 	}
-	if plan.Note == "" {
-		j.Activity = plan
-		j.Material = candidate
-	}
-	err := d.target.Publish(ctx, q.browser, j)
+	err := d.target.Publish(ctx, q.browser, job)
 	return q.activityResult(t, d, *plan, err)
+}
+
+func chooseActivity(j platforms.Job, plans []activity.Plan, check func(activity.Plan, store.Material) error) (platforms.Job, *activity.Plan) {
+	var skipped *activity.Plan
+	for _, plan := range plans {
+		j.Report(plan.Describe())
+		candidate := j.Material
+		if plan.Note == "" {
+			candidate.Tags = plan.Tags(candidate.Tags)
+			if err := check(plan, candidate); err != nil {
+				plan.Note = err.Error()
+			}
+		}
+		if plan.Note == "" {
+			j.Activity = &plan
+			j.Material = candidate
+			return j, &plan
+		}
+		if plan.Required {
+			return j, &plan
+		}
+		j.Report(plan.Describe())
+		if skipped == nil {
+			skipped = &plan
+		}
+	}
+	return j, skipped
+}
+
+func (q *Queue) prepareActivity(ctx context.Context, target *platforms.Platform, p activity.Plan, m store.Material, mode store.Mode) error {
+	if target.ID == "baijiahao" && !p.Offer.Custom && q.store.Settings().Promo.Platforms[target.ID] {
+		return errors.New("活动要求无营销推广，该平台已启用引流语")
+	}
+	if err := target.Allow(m, mode); err != nil {
+		return err
+	}
+	return platforms.Enroll(ctx, q.browser, p, mode)
 }
 
 func (q *Queue) activityResult(t store.Task, d delivery, plan activity.Plan, err error) (string, error) {

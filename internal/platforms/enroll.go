@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/go-rod/rod"
 	"net/url"
+	"slices"
+	"strings"
+	"time"
+
 	"publisher/internal/activity"
 	"publisher/internal/browser"
 	"publisher/internal/store"
-	"strings"
-	"time"
+
+	"github.com/go-rod/rod"
 )
 
 // Enrollment is enabled only for an individually approved, free task on
@@ -91,12 +94,15 @@ func (j Job) checkActivity(page *rod.Page, selector string) error {
 		return nil
 	}
 	j.Report("核对活动话题：" + p.Offer.Topic)
-	result, err := page.Timeout(evalTimeout).Eval(checkTopicJS, selector, p.Offer.Topic)
-	if err == nil && result.Value.Bool() && p.Offer.Active(time.Now().Unix()) {
+	result, err := page.Timeout(evalTimeout).Eval(`(selector,tags)=>tags.filter(tag=>!(`+checkTopicJS+`)(selector,tag)).join("、")`, selector, p.Offer.RequiredTopics())
+	if err == nil && result.Value.Str() == "" && p.Offer.Active(time.Now().Unix()) {
 		p.Selected = true
 		return nil
 	}
 	p.Note = "发布页未确认指定话题或活动已过期"
+	if err == nil && result.Value.Str() != "" {
+		p.Note = "发布页未确认话题：" + result.Value.Str()
+	}
 	if err != nil {
 		p.Note = fmt.Sprintf("核对活动失败：%v", err)
 	}
@@ -115,5 +121,5 @@ const checkTopicJS = `(selector,tag)=>{
 }`
 
 func (j Job) activityTopic(tag string) bool {
-	return j.Activity != nil && strings.EqualFold(tag, j.Activity.Offer.Topic)
+	return j.Activity != nil && slices.ContainsFunc(j.Activity.Offer.RequiredTopics(), func(t string) bool { return strings.EqualFold(t, tag) })
 }

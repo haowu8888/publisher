@@ -17,10 +17,11 @@ func TestBjhActivityExtraConditions(t *testing.T) {
 		t.Fatalf("editorial wording blocked ordinary entry: %v", err)
 	}
 	for rule, want := range map[string]string{
-		"视频必须独家投稿":  "独家投稿",
-		"报名后方可投稿":   "报名",
-		"作品时长至少30秒": "时长至少",
-		"仅限原创视频":    "原创",
+		"视频必须独家投稿":                              "独家投稿",
+		"报名后方可投稿":                               "报名",
+		"作品时长至少30秒":                             "时长至少",
+		"仅限原创视频":                                "原创",
+		"投稿链接：https://docs.qq.com/form/example": "外部表单",
 	} {
 		if err := checkBjhRules(intro+"\n"+rule, a); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", rule, err)
