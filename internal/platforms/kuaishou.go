@@ -79,6 +79,9 @@ func publishKuaishou(ctx context.Context, b *browser.Browser, j Job) error {
 			return err
 		}
 	}
+	if err := j.checkActivity(page, `[contenteditable][placeholder*=作品描述]`); err != nil {
+		return err
+	}
 	if j.Mode == store.ModeReview {
 		j.Report(reviewNote + note)
 		return nil

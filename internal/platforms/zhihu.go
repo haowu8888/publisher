@@ -112,6 +112,9 @@ func zhVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	if err != nil {
 		return err
 	}
+	if err := j.checkActivity(page, `.VideoUploadForm .public-DraftEditor-content`); err != nil {
+		return err
+	}
 	if j.Mode == store.ModeReview {
 		j.Report(strings.Replace(reviewNote, "「发布」", "「发布视频」", 1) + note)
 		return nil

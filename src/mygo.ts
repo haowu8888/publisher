@@ -21,6 +21,26 @@ export interface AccountInfo {
   checkedAt: string;
 }
 
+export interface ActivityInfo {
+  policy: Policy;
+  sources: ActivitySource[];
+  items: Campaign[];
+  matches: Record<string, Match[]>;
+  entries: Entry[];
+  stage: string;
+  error: string;
+  updated: number;
+}
+
+export interface ActivitySource {
+  platform: string;
+  name: string;
+  url: string;
+  note: string;
+  error: string;
+  checked: number;
+}
+
 export interface Builtin {
   id: string;
   kind: string;
@@ -38,6 +58,29 @@ export interface BuiltinTerm {
   regex?: boolean;
 }
 
+export interface Campaign {
+  id: string;
+  platform: string;
+  name: string;
+  topic: string;
+  method: string;
+  rules: string;
+  reward: string;
+  link: string;
+  publishURL?: string;
+  start: number;
+  end: number;
+  participants: number;
+  remaining?: number;
+  joined: boolean;
+  blocked: string;
+  custom: boolean;
+  minSeconds: number;
+  maxSeconds: number;
+  aspect: string;
+  original: boolean;
+}
+
 export interface Config {
   own?: Rule[];
   off?: string[];
@@ -53,6 +96,19 @@ export interface DayCount {
 export interface Digest {
   date: string;
   topics: TopicView[];
+}
+
+export interface Entry {
+  topic: string;
+  task: string;
+  material: string;
+  title: string;
+  platform: string;
+  campaign: string;
+  name: string;
+  status: string;
+  note: string;
+  at: number;
 }
 
 /**
@@ -130,6 +186,12 @@ export interface Limits {
   tags?: number;
 }
 
+export interface Match {
+  id: string;
+  score: number;
+  reason: string;
+}
+
 export interface Material {
   id: string;
   kind: Kind;
@@ -142,6 +204,7 @@ export interface Material {
   images?: string[];
   weixinType?: string;
   collections?: Record<string, string>;
+  activities?: Record<string, string>;
   statement?: string;
   body?: string;
   createdAt: string;
@@ -221,6 +284,12 @@ export interface PlatformWeek {
   followers: number | null;
   followersGained: number | null;
   followersSince?: string;
+}
+
+export interface Policy {
+  enabled: boolean;
+  auto: number;
+  suggest: number;
 }
 
 export interface Promo {
@@ -1115,6 +1184,30 @@ export const Radar = {
   /** UnpickMany clears pending picks on the given picked topics. */
   unpickMany(ids: number[]): Promise<number> {
     return call("Radar.UnpickMany", ids);
+  },
+} as const;
+
+export const Activities = {
+  configure(p: Policy): Promise<void> {
+    return call("Activities.Configure", p);
+  },
+  confirm(task: string, accepted: boolean): Promise<void> {
+    return call("Activities.Confirm", task, accepted);
+  },
+  info(): Promise<ActivityInfo> {
+    return call("Activities.Info");
+  },
+  match(id: string): Promise<void> {
+    return call("Activities.Match", id);
+  },
+  refresh(): Promise<void> {
+    return call("Activities.Refresh");
+  },
+  remove(id: string): Promise<void> {
+    return call("Activities.Remove", id);
+  },
+  save(a: Campaign): Promise<void> {
+    return call("Activities.Save", a);
   },
 } as const;
 

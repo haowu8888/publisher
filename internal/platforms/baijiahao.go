@@ -56,7 +56,11 @@ func bjhVideo(ctx context.Context, b *browser.Browser, j Job) error {
 		return err
 	}
 	dismissGuides(page)
-	title := fitTitle(m.Title, bjhVideoLimits.Title)
+	titleLimit := bjhVideoLimits.Title
+	if j.Activity != nil {
+		titleLimit -= utf8.RuneCountInString(j.Activity.Offer.Topic) + 3
+	}
+	title := fitTitle(m.Title, titleLimit)
 	if err := fill(page, editor, title); err != nil {
 		return err
 	}
@@ -66,7 +70,7 @@ func bjhVideo(ctx context.Context, b *browser.Browser, j Job) error {
 		if room -= utf8.RuneCountInString(tag) + 3; room < 0 {
 			break
 		}
-		if err := bjhTopic(ctx, page, editor, tag); err != nil {
+		if err := bjhTopic(ctx, page, editor, tag, j.activityTopic(tag)); err != nil {
 			return err
 		}
 	}
@@ -86,6 +90,9 @@ func bjhVideo(ctx context.Context, b *browser.Browser, j Job) error {
 		return err
 	}
 	dismissGuides(page)
+	if err := j.checkActivity(page, `[contenteditable]`); err != nil {
+		return err
+	}
 	if j.Mode == store.ModeReview {
 		j.Report(reviewNote + note)
 		return nil
@@ -96,7 +103,7 @@ func bjhVideo(ctx context.Context, b *browser.Browser, j Job) error {
 // bjhTopic types "#tag" at the end of the description and picks the
 // suggested topic of that name, or else the first one suggested. Typed
 // text no topic matches stays text.
-func bjhTopic(ctx context.Context, page *rod.Page, editor *rod.Element, tag string) error {
+func bjhTopic(ctx context.Context, page *rod.Page, editor *rod.Element, tag string, exact bool) error {
 	if err := typeInto(page, editor, " #"+tag); err != nil {
 		return err
 	}
@@ -104,13 +111,13 @@ func bjhTopic(ctx context.Context, page *rod.Page, editor *rod.Element, tag stri
 		if err := sleep(ctx, 500*time.Millisecond); err != nil {
 			return err
 		}
-		res, err := page.Timeout(evalTimeout).Eval(`(tag) => {
+		res, err := page.Timeout(evalTimeout).Eval(`(tag,exact) => {
 			const items = [...document.querySelectorAll('[class*="topicItem"]')].filter((e) => e.offsetParent);
 			const name = (e) => e.querySelector('[class*="topicName"]')?.textContent.replace(/[#\s]/g, "");
-			const el = items.find((e) => name(e) === tag) ?? items[0];
+			const el = items.find((e) => name(e) === tag) ?? (exact ? null : items[0]);
 			if (el) el.click();
 			return !!el;
-		}`, tag)
+		}`, tag, exact)
 		if err == nil && res.Value.Bool() {
 			return sleep(ctx, 500*time.Millisecond)
 		}

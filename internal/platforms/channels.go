@@ -76,6 +76,9 @@ func publishWeixinChannels(ctx context.Context, b *browser.Browser, j Job) error
 	if err != nil {
 		return err
 	}
+	if err := j.checkActivity(page, `.input-editor[contenteditable]`); err != nil {
+		return err
+	}
 	if j.Mode == store.ModeReview {
 		j.Report("已填写完成，请在浏览器中检查后点「发表」" + note)
 		return nil

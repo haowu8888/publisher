@@ -93,6 +93,9 @@ func sohuVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	if err != nil {
 		return err
 	}
+	if err := j.checkActivity(page, `.subjectComponents`); err != nil {
+		return err
+	}
 	if j.Mode == store.ModeReview {
 		j.Report(reviewNote + note)
 		return nil

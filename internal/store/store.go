@@ -57,6 +57,8 @@ type Material struct {
 	// platform id, in place of Settings.Collections; NoCollection joins
 	// none.
 	Collections map[string]string `json:"collections,omitempty"`
+	// Activities maps a video destination to a required campaign, "off", or automatic selection.
+	Activities map[string]string `json:"activities,omitempty"`
 	// Statement is the creation statement platforms ask for, in Bilibili's
 	// words: "内容无需标注", "含AI生成内容" and so on; empty leaves it to the
 	// user.

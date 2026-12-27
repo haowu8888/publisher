@@ -96,6 +96,9 @@ func publishDouyin(ctx context.Context, b *browser.Browser, j Job) error {
 		}
 		note += cover
 	}
+	if err := j.checkActivity(page, `.zone-container[contenteditable]`); err != nil {
+		return err
+	}
 	if j.Mode == store.ModeReview {
 		j.Report(reviewNote + note)
 		return nil

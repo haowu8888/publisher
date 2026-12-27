@@ -304,6 +304,9 @@ func (l *Library) Update(m store.Material) (store.Material, error) {
 		old.Statement = m.Statement
 		old.WeixinType = m.WeixinType
 		old.Collections = cleanCollections(m.Collections)
+		if old.Kind == store.KindVideo {
+			old.Activities = cleanCollections(m.Activities)
+		}
 		return nil
 	})
 }

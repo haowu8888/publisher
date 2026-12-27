@@ -1,5 +1,6 @@
 // Application entry point: coordinates view navigation, delegated DOM actions
 // and Go backend event subscriptions across the page modules.
+import { activityClick, loadActivities, renderActivities } from "./activity";
 import { onFileDrop } from "mygo-runtime";
 import { check, checkAll, login, loginAll, renderAccounts } from "./accounts";
 import { drawDaily, patchStatsProgress, refreshStats, renderData, statsTableMarkup } from "./data";
@@ -79,6 +80,7 @@ function render() {
   if (state.view === "library") renderLibrary();
   else if (state.view === "accounts") renderAccounts();
   else if (state.view === "schedule") renderSchedule();
+  else if (state.view === "activities") renderActivities();
   else if (state.view === "settings") renderSettings();
   else if (state.view === "data") renderData();
   else if (state.view === "topics") view.innerHTML = topicsPage();
@@ -128,6 +130,7 @@ function setView(v: View) {
     { duration: 160, easing: "ease-out" },
   );
   if (v === "schedule") void refreshSchedule();
+  if (v === "activities" || v === "topics" || v === "reports" || v === "library") void loadActivities();
   if (v === "data" || v === "settings") void refreshStats();
   if (v === "settings") {
     void Settings.get().then((info) => {
@@ -137,7 +140,10 @@ function setView(v: View) {
     });
   }
   if (v === "topics") void attempt(loadRadar).then(() => state.view === "topics" && render());
-  if (v === "reports") void attempt(loadReports).then(() => state.view === "reports" && render());
+  if (v === "reports") void attempt(async () => {
+    await loadReports();
+    state.stats = await Data.info();
+  }).then(() => state.view === "reports" && render());
   if (v === "library") {
     void refreshFolders();
     void refreshDailyUsed().then((changed) => {
@@ -292,6 +298,10 @@ view.addEventListener("click", async (e) => {
   const target = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
   if (!target) return;
   const d = target.dataset;
+  if (d.ac) {
+    if (state.view === "library" && !(await keepEdits())) return;
+    return activityClick(target);
+  }
   if ((state.view === "topics" || state.view === "reports") && (await radarClick(target))) return;
   if (d.act?.startsWith("license-") && (await licenseAction(d.act, view))) return;
   if (state.view === "settings" && (await promoClick(target))) return;
@@ -512,6 +522,7 @@ view.addEventListener("click", async (e) => {
       state.schedule = info;
       state.stats = null;
       invalidateReports();
+      void loadActivities();
       toast(info.schedule.enabled ? "已保存，定时发布已启用" : "已保存，定时发布未启用");
       return render();
     }
@@ -634,6 +645,7 @@ view.addEventListener("click", async (e) => {
 ]);
 state.dailyUsed = state.settings?.dailyUsed ?? state.schedule?.dailyUsed ?? {};
 state.update = await Updates.state();
+await loadActivities();
 await initLicense({ toast, ask, settingsShown: () => state.view === "settings" });
 applyLook(state.settings);
 setView("library");

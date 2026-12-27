@@ -333,6 +333,9 @@ func csdnVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	if err != nil {
 		return err
 	}
+	if err := j.checkActivity(page, `.video_mark_selection_title_el_tag .el-tag`); err != nil {
+		return err
+	}
 	if j.Mode == store.ModeReview {
 		j.Report(reviewNote + note)
 		return nil

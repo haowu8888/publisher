@@ -1,4 +1,5 @@
 // The 素材库 view: material list, search, sync folders, editor and word checks.
+import { activityField } from "./activity";
 import { Library } from "./mygo";
 import type { AccountInfo, Hit, Material } from "./mygo";
 import { refreshSchedule } from "./schedule";
@@ -199,6 +200,7 @@ function renderEditor(m: Material) {
         : ""
     }
     ${collectionField(m, plats)}
+    ${isVideo ? activityField(m) : ""}
     <div class="field">
       <label>${isVideo ? "视频文件" : "文章文件"}</label>
       <div class="row"><span class="path">${esc((isVideo ? m.videoPath : m.articlePath) ?? "")}</span>
@@ -433,6 +435,7 @@ function readForm(m: Material): Material {
     collections: Object.fromEntries(
       [...document.querySelectorAll<HTMLInputElement>("[data-mcoll]")].map((i) => [i.dataset.mcoll!, i.value.trim()]),
     ),
+    activities: {...m.activities,...Object.fromEntries([...document.querySelectorAll<HTMLSelectElement>("[data-activity]")].map(el=>[el.dataset.activity!,el.value]))},
     tags,
   };
 }
@@ -449,7 +452,7 @@ function formChanged(m: Material) {
     (f.statement ?? "") !== (m.statement ?? "") ||
     (f.weixinType ?? "") !== (m.weixinType ?? "") ||
     f.tags.join("\n") !== (m.tags ?? []).join("\n") ||
-    named(f.collections) !== named(m.collections)
+    named(f.collections) !== named(m.collections) || named(f.activities) !== named(m.activities)
   );
 }
 

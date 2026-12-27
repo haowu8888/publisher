@@ -1,0 +1,31 @@
+.ac-bar,.ac-filter,.ac-line,.ac-actions,.ac-choice,.ac-dialog .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap }
+.ac-bar { justify-content:space-between; margin:18px 0 }
+.ac-filter { margin-bottom:14px }
+.ac-filter input { flex:1; min-width:180px }
+.ac-filter select,.ac-dialog select { width:auto }
+.ac-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr)); gap:12px; align-items:start }
+.ac-card { padding:16px; border:1px solid var(--line); border-radius:var(--radius); background:var(--panel); display:grid; gap:8px; overflow-wrap:anywhere }
+.ac-card h3,.ac-card .r-sec-head { margin:0 }
+.ac-card h3 { font-size:16px; line-height:1.5 }
+.ac-actions { padding-top:10px; border-top:1px solid var(--line) }
+.ac-card summary,.ac-material summary { cursor:pointer; color:var(--info); font-size:13px }
+.ac-match { display:grid; gap:4px; margin:8px 0 }
+.ac-match button { text-align:left }
+.ac-rules { white-space:pre-wrap; line-height:1.65; font-size:13px; padding:8px; max-height:220px; overflow:auto }
+.ac-soon { color:var(--warn) }
+.ac-line { border-bottom:1px solid var(--line); padding:12px 0; overflow-wrap:anywhere }
+.ac-line>span:first-of-type { flex:1; min-width:175px }
+.ac-line .err { max-width:45% }
+.ac-dialog { color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:12px; width:min(550px,90vw); max-height:90vh; padding:22px }
+.ac-dialog::backdrop { background:#0005 }
+.ac-dialog form { display:grid; gap:11px }
+.ac-dialog h3,.ac-dialog p { margin:0 }
+.ac-dialog label { font-size:13px; flex:1; line-height:1.7 }
+.ac-dialog input:not([type=checkbox]),.ac-dialog select,.ac-dialog textarea { width:100%; display:block }
+.ac-dialog .row { justify-content:flex-end }
+.ac-choice { justify-content:space-between; padding:6px 0 }
+.ac-choice select { flex:1; min-width:0; max-width:76% }
+.ac-material small { display:block; line-height:1.5 }
+.ac-material[open] summary { margin-bottom:8px }
+.ac-material .row { margin-top:8px }
+.nav { overflow-y:auto }

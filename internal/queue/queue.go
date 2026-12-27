@@ -49,7 +49,8 @@ type Queue struct {
 	gate func() error
 	// promo changes the material as it goes out to a platform (the promo
 	// line), with a note for the task's last step.
-	promo func(m store.Material, platform string) (store.Material, string)
+	promo     func(m store.Material, platform string) (store.Material, string)
+	campaigns Campaigns
 }
 
 // Promo has fn change each task's copy of its material just before it is
@@ -424,7 +425,7 @@ func (q *Queue) publish(ctx context.Context, t store.Task) (string, error) {
 		m, note = q.promo(m, t.Platform)
 	}
 	st := q.store.Settings()
-	return note, p.Publish(ctx, q.browser, platforms.Job{
+	return q.post(ctx, t, delivery{p, note, platforms.Job{
 		Material:   m,
 		Mode:       t.Mode,
 		Collection: st.Collection(m, p.ID),
@@ -433,5 +434,5 @@ func (q *Queue) publish(ctx context.Context, t store.Task) (string, error) {
 		Report: func(step string) {
 			q.update(t.ID, func(t *store.Task) { t.Step = step })
 		},
-	})
+	}})
 }

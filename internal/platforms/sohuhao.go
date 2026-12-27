@@ -168,7 +168,7 @@ func shArticle(ctx context.Context, b *browser.Browser, j Job) error {
 	}
 	if len(m.Tags) > 0 {
 		j.Report("选择话题")
-		if err := shTopics(ctx, page, m.Tags); err != nil {
+		if err := shTopics(ctx, page, m.Tags, j); err != nil {
 			notes = append(notes, "话题没选上："+err.Error())
 		}
 	}
@@ -273,7 +273,7 @@ func shVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	var notes []string
 	if len(m.Tags) > 0 {
 		j.Report("选择话题")
-		if err := shTopics(ctx, page, m.Tags); err != nil {
+		if err := shTopics(ctx, page, m.Tags, j); err != nil {
 			notes = append(notes, "话题没选上："+err.Error())
 		}
 	}
@@ -303,6 +303,9 @@ func shVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	note := ""
 	if len(notes) > 0 {
 		note = "（" + strings.Join(notes, "；") + "）"
+	}
+	if err := j.checkActivity(page, `.select-topic .el-tag`); err != nil {
+		return err
 	}
 	if j.Mode == store.ModeReview {
 		j.Report(reviewNote + note)
@@ -453,7 +456,7 @@ func shCoverOnce(ctx context.Context, page *rod.Page, path string) error {
 
 // shTopics joins the topics named like the tags: typing in the topic box
 // lists matching ones.
-func shTopics(ctx context.Context, page *rod.Page, tags []string) error {
+func shTopics(ctx context.Context, page *rod.Page, tags []string, j Job) error {
 	in, err := find(page, `.select-topic input.el-select__input`, 5*time.Second)
 	if err != nil {
 		return errors.New("未找到话题输入框")
@@ -472,12 +475,12 @@ func shTopics(ctx context.Context, page *rod.Page, tags []string) error {
 		if err := sleep(ctx, 2*time.Second); err != nil {
 			return err
 		}
-		res, err := page.Timeout(evalTimeout).Eval(`(tag) => {
+		res, err := page.Timeout(evalTimeout).Eval(`(tag,exact) => {
 			const item = [...document.querySelectorAll(".el-select-dropdown__item")]
-				.find((i) => i.getClientRects().length && !i.classList.contains("selected") && i.textContent.trim().toLowerCase().includes(tag.toLowerCase()));
+				.find((i) => i.getClientRects().length && !i.classList.contains("selected") && (exact ? i.textContent.replace(/[#\s]/g,"")===tag : i.textContent.trim().toLowerCase().includes(tag.toLowerCase())));
 			item?.click();
 			return !!item;
-		}`, t)
+		}`, t, j.activityTopic(t))
 		if err != nil {
 			return err
 		}

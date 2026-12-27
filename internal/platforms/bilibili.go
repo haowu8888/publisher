@@ -90,6 +90,9 @@ func publishBilibili(ctx context.Context, b *browser.Browser, j Job) error {
 		}
 	}
 
+	if err := j.checkActivity(page, `.tag-pre-wrp .label-item-v2-container`); err != nil {
+		return err
+	}
 	if j.Mode == store.ModeReview {
 		j.Report("已填写完成，请在浏览器中检查后点击「立即投稿」")
 		return nil

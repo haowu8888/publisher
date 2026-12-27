@@ -2,6 +2,7 @@
 // every candidate of the last three days; and, on its second tab, the
 // radar's settings: models, weights, times, prompts, sources) and the 周报
 // page. main.ts draws them into its view and passes clicks and inputs on.
+import { activityHints, activityWeek, activityPlatforms } from "./activityReport";
 import { Radar } from "./mygo";
 import type { Model, RadarInfo, RadarProgressInfo, Report, Settings as RadarSettings, TagStat, TagStats, TopicView } from "./mygo";
 import { count, signed } from "./chart";
@@ -150,7 +151,7 @@ const matches = (t: TopicView) => {
 const cmpTopics = (a: TopicView, b: TopicView) => {
   if (s.sort === "time") return Date.parse(b.firstAt) - Date.parse(a.firstAt) || b.score - a.score;
   if (s.sort === "outlets") return outletCount(b) - outletCount(a) || b.score - a.score;
-  return b.score - a.score || Date.parse(b.firstAt) - Date.parse(a.firstAt);
+  return b.score - a.score || activityPlatforms(b) - activityPlatforms(a) || Date.parse(b.firstAt) - Date.parse(a.firstAt);
 };
 
 function filteredDigest(r: RadarInfo) {
@@ -322,6 +323,7 @@ function item(t: TopicView) {
     <div class="body">
       <div class="t">${esc(t.title)}</div>
       <p class="sum">${esc(t.summary)}</p>
+      ${activityHints(t)}
       <div class="meta"><span>${esc(when(t.firstAt))}</span>${statusWhen}<span>${outlets.length} 家来源${regions.length ? `（${esc(regions.slice(0, 4).join("、"))}）` : ""}</span><span class="pill">建议${esc(t.form)}</span>${
         t.reports.some((x) => x.primary) ? `<span class="pill ok">官方来源</span>` : ""
       }${t.tag ? `<span class="pill info">${esc(t.tag)}</span>` : ""}${peerNote(t)}${t.doneBefore ? `<span class="pill warn">可能做过</span>` : ""}${
@@ -573,6 +575,7 @@ function reportCard(r: Report) {
           ? '<p class="muted"><small>已按当前勾选的平台和修正后的统计口径重算，原文字复盘可能引用旧数据，已隐藏。</small></p>'
           : `<p class="muted"><small>没有生成文字复盘（雷达设置里没选周报用的模型，或模型出错）。</small></p>`
     }
+    ${activityWeek(st)}
     <div class="r-split even">
       <div>
         <div class="r-sec-head"><h4>各平台明细 <small class="muted">${plats.length}${!s.repShowEmpty && plats.length < st.platforms.length ? ` / ${st.platforms.length}` : ""} 个</small></h4></div>

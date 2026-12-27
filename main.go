@@ -82,6 +82,14 @@ func main() {
 		log.Fatal(err)
 	}
 	mygo.Bind(rad)
+	campaigns, err := newActivities(filepath.Join(dir, "activities.json"), data, rad.r)
+	if err != nil {
+		log.Fatal(err)
+	}
+	mygo.Bind(campaigns)
+	campaigns.watchReads()
+	q.SetCampaigns(activityQueue{campaigns})
+	go campaigns.watch()
 	go rad.schedule()
 	go rad.serve()
 	go q.PruneShots()

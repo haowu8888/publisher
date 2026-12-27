@@ -1,0 +1,167 @@
+package main
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"publisher/internal/activity"
+	"publisher/internal/platforms"
+	"publisher/internal/radar"
+	"publisher/internal/store"
+)
+
+type Activities struct {
+	catalog *activity.Store
+	data    *Data
+	radar   *radar.Radar
+	mu      sync.Mutex
+	stage   string
+}
+
+type ActivityInfo struct {
+	Policy  activity.Policy             `json:"policy"`
+	Sources []activity.Source           `json:"sources"`
+	Items   []activity.Campaign         `json:"items"`
+	Matches map[string][]activity.Match `json:"matches"`
+	Entries []activity.Entry            `json:"entries"`
+	Stage   string                      `json:"stage"`
+	Error   string                      `json:"error"`
+	Updated int64                       `json:"updated"`
+}
+
+func newActivities(path string, d *Data, r *radar.Radar) (*Activities, error) {
+	c, e := activity.Open(path)
+	if e != nil {
+		return nil, e
+	}
+	return &Activities{catalog: c, data: d, radar: r}, nil
+}
+
+func (x *Activities) ids() []string {
+	return slices.Clone(x.data.store.Schedule().Platforms[store.KindVideo])
+}
+
+func (x *Activities) Info() ActivityInfo {
+	c := x.catalog.Read()
+	ids := x.ids()
+	x.mu.Lock()
+	stage := x.stage
+	x.mu.Unlock()
+	out := ActivityInfo{Policy: c.Policy, Stage: stage, Error: c.Error, Updated: c.Updated, Matches: map[string][]activity.Match{}, Items: []activity.Campaign{}, Sources: []activity.Source{}, Entries: []activity.Entry{}}
+	for _, id := range ids {
+		src := platforms.ActivitySource(id)
+		src.Checked, src.Error = c.Sources[id].Checked, c.Sources[id].Error
+		out.Sources = append(out.Sources, src)
+	}
+	for _, a := range c.Items {
+		if slices.Contains(ids, a.Platform) {
+			out.Items = append(out.Items, a)
+		}
+	}
+	for _, e := range c.Entries {
+		if slices.Contains(ids, e.Platform) {
+			out.Entries = append(out.Entries, e)
+		}
+	}
+	items := activity.Candidates(c, ids)
+	for _, v := range x.data.store.Materials() {
+		rank, ok := c.Matches[v.ID]
+		if ok && rank.Fingerprint == activity.Version(activity.Summary(v), items) {
+			out.Matches[v.ID] = rank.Matches
+		}
+	}
+	return out
+}
+
+func (x *Activities) Configure(p activity.Policy) error {
+	if p.Suggest < 1 || p.Auto < p.Suggest || p.Auto > 100 {
+		return errors.New("请保证 1 ≤ 推荐分 ≤ 自动参与分 ≤ 100")
+	}
+	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+		c.Policy = p
+		return c, nil
+	})
+}
+
+func (x *Activities) Save(a activity.Campaign) error {
+	if !slices.Contains(x.ids(), a.Platform) {
+		return errors.New("请选择定时发布已勾选的视频平台")
+	}
+	if !platforms.TopicSupported(a.Platform) {
+		return errors.New("该平台暂无可验证的话题入口")
+	}
+	a.Name = strings.TrimSpace(a.Name)
+	a.Topic = strings.Trim(strings.TrimSpace(a.Topic), "#")
+	if a.ID == "" {
+		a.ID = "custom/" + store.NewID()
+	}
+	a.Custom = true
+	a.PublishURL = ""
+	if err := a.Check(); err != nil {
+		return err
+	}
+	if a.End <= time.Now().Unix() || a.Topic == "" {
+		return errors.New("请填写准确话题与未来的截止时间")
+	}
+	if !slices.Contains([]string{"topic", "claim", "signup", "link"}, a.Method) {
+		return errors.New("参与方式无效")
+	}
+	if (a.Method == "claim" || a.Method == "signup") && !platforms.EnrollmentURL(a) {
+		return errors.New("报名或领取需要该平台官方活动详情链接")
+	}
+	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+		next := slices.Clone(c.Items)
+		at := slices.IndexFunc(next, func(v activity.Campaign) bool { return v.ID == a.ID })
+		if at < 0 && !strings.HasPrefix(a.ID, "custom/") {
+			return c, errors.New("原活动已下架")
+		}
+		if at >= 0 && (next[at].Platform != a.Platform || next[at].Blocked != "") {
+			return c, errors.New("当前活动不符合视频参与条件")
+		}
+		if a.Method == "link" {
+			if at < 0 || next[at].VideoURL() == "" || next[at].Topic != a.Topic {
+				return c, errors.New("请保留官方投稿入口及对应话题")
+			}
+			a.PublishURL = next[at].PublishURL
+		}
+		if at >= 0 {
+			next[at] = a
+		} else {
+			next = append(next, a)
+		}
+		c.Items = next
+		return c, nil
+	})
+}
+
+func (x *Activities) Remove(id string) error {
+	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+		c.Items = slices.DeleteFunc(slices.Clone(c.Items), func(a activity.Campaign) bool { return a.Custom && a.ID == id })
+		return c, nil
+	})
+}
+
+func (x *Activities) Confirm(task string, accepted bool) error {
+	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+		items := slices.Clone(c.Entries)
+		i := slices.IndexFunc(items, func(e activity.Entry) bool { return e.Task == task })
+		if i < 0 {
+			return c, errors.New("找不到活动投稿记录")
+		}
+		switch items[i].Status {
+		case "review", "submitted", "linked", "confirmed", "rejected":
+		default:
+			return c, errors.New("当前记录尚未提交")
+		}
+		if accepted {
+			items[i].Status, items[i].Note = "confirmed", "已人工核实平台收录"
+		} else {
+			items[i].Status, items[i].Note = "rejected", "平台未收录"
+		}
+		c.Entries = items
+		return c, nil
+	})
+}

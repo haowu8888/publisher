@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"publisher/internal/activity"
 	"publisher/internal/browser"
 	"publisher/internal/cookiesync"
 	"publisher/internal/store"
@@ -45,7 +46,8 @@ type Job struct {
 	// the platform has that.
 	Quote string
 	// Report shows the current step to the user.
-	Report func(step string)
+	Report   func(step string)
+	Activity *activity.Plan
 }
 
 // PublishFunc fills, and in ModeAuto submits, the platform's publish form.

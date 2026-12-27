@@ -75,6 +75,15 @@ func publishXiaohongshu(ctx context.Context, b *browser.Browser, j Job) error {
 		if i == xhsLimits.Tags {
 			break
 		}
+		if j.activityTopic(tag) && j.Activity.Offer.VideoURL() != "" {
+			selected, err := page.Timeout(evalTimeout).Eval(checkTopicJS, `.tiptap.ProseMirror`, tag)
+			if err != nil {
+				return err
+			}
+			if selected.Value.Bool() {
+				continue
+			}
+		}
 		// Typing "#话题" offers matching topics; Enter takes the first.
 		if err := typeInto(page, editor, " #"+tag); err != nil {
 			return err
@@ -122,6 +131,9 @@ func publishXiaohongshu(ctx context.Context, b *browser.Browser, j Job) error {
 		} else if !ok {
 			skipped += "（这篇笔记不能声明原创，如视频短于 10 秒，已跳过）"
 		}
+	}
+	if err := j.checkActivity(page, `.tiptap.ProseMirror`); err != nil {
+		return err
 	}
 	if j.Mode == store.ModeReview {
 		j.Report(reviewNote + skipped)
@@ -324,9 +336,28 @@ func xhsCover(ctx context.Context, page *rod.Page, path string) error {
 
 // xhsVideo starts a video note.
 func xhsVideo(ctx context.Context, b *browser.Browser, j Job) (*rod.Page, error) {
-	page, err := openForm(ctx, b, xhsPublishURL+"video", j)
+	target := xhsPublishURL + "video"
+	if j.Activity != nil && j.Activity.Offer.VideoURL() != "" {
+		target = j.Activity.Offer.VideoURL()
+	}
+	page, err := openForm(ctx, b, target, j)
 	if err != nil {
 		return nil, err
+	}
+	if j.Activity != nil && j.Activity.Offer.VideoURL() != "" {
+		res, err := page.Timeout(evalTimeout).Eval(`()=>new URLSearchParams(location.search).get("activity_id")`)
+		if err != nil {
+			return nil, err
+		}
+		if "xiaohongshu/"+res.Value.Str() != j.Activity.Offer.ID {
+			j.Activity.Note = "官方投稿入口未保留活动编号"
+			if j.Activity.Required {
+				return nil, errors.New(j.Activity.Describe())
+			}
+			if err := page.Navigate(xhsPublishURL + "video"); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return page, startUpload(ctx, page, `input.upload-input`, "creator.xiaohongshu.com/publish", j.Material.VideoPath, `input[placeholder*="填写标题"]`)
 }

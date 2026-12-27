@@ -2,7 +2,7 @@
 import type { AccountInfo, FolderInfo, Material, ScheduleInfo, SettingsInfo, StatsInfo, SyncInfo, Task, UpdateState } from "./mygo";
 import { $, esc } from "./util";
 
-export type View = "library" | "accounts" | "tasks" | "schedule" | "topics" | "data" | "reports" | "settings";
+export type View = "library" | "accounts" | "tasks" | "schedule" | "topics" | "activities" | "data" | "reports" | "settings";
 
 export const state = {
   view: "library" as View,
