@@ -27,7 +27,9 @@ func main() {
 	}
 	b := browser.New(filepath.Join(os.Getenv("APPDATA"), "Publisher", "chrome-profile"))
 	start := time.Now()
-	works, followers, err := p.Stats(context.Background(), b, time.Now().AddDate(0, 0, -days))
+	result, err := p.ReadStats(context.Background(), b, time.Now().AddDate(0, 0, -days))
+	works, followers := result.Works, result.Followers
+	fmt.Printf("daily: %d, fans: %d\n", len(result.Daily), len(result.Fans))
 	fmt.Printf("%s: %d works, followers %d, err %v, %.1fs\n", p.Name, len(works), followers, err, time.Since(start).Seconds())
 	for i, w := range works {
 		if i < 6 || i == len(works)-1 {

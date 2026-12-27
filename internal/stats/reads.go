@@ -1,10 +1,32 @@
 package stats
 
-// NeedsWeiboBaseline tells the first read to refresh every visible video.
-func (s *Store) NeedsWeiboBaseline() bool {
+// NeedsBaseline refreshes all visible works after a change in metrics.
+func (s *Store) NeedsBaseline(platform string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.d.WeiboPlaysFrom == ""
+	if platform == "weibo" {
+		return s.d.WeiboPlaysFrom == ""
+	}
+	if platform == "sohuhao" {
+		return len(s.d.Daily[platform]) == 0
+	}
+	if platform == "csdn" {
+		for _, w := range s.d.Works {
+			if w.Platform == platform && w.Kind == "video" {
+				return false
+			}
+		}
+		return true
+	}
+	if platform != "toutiao" && platform != "zhihu" {
+		return false
+	}
+	for _, w := range s.d.Works {
+		if w.Platform == platform && w.RecheckViews {
+			return true
+		}
+	}
+	return false
 }
 
 // Rebuild the article portion while per-work day records are available.

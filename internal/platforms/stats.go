@@ -18,10 +18,15 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 )
 
-// StatsFunc reads from the platform's creator center the works published
-// since since (a few older ones may come along), and the account's
-// followers, or -1 when it shows none. The browser must be logged in.
-type StatsFunc func(ctx context.Context, b *browser.Browser, since time.Time) (works []stats.Work, followers int64, err error)
+// StatsFunc includes the creator center's daily history when available.
+type StatsFunc func(context.Context, *browser.Browser, time.Time) (stats.Snapshot, error)
+
+func readCounts(read func(context.Context, *browser.Browser, time.Time) ([]stats.Work, int64, error)) StatsFunc {
+	return func(ctx context.Context, b *browser.Browser, since time.Time) (stats.Snapshot, error) {
+		works, followers, err := read(ctx, b, since)
+		return stats.Snapshot{Works: works, Followers: followers}, err
+	}
+}
 
 // statsTimeout bounds one platform's read: a page that hangs must not
 // hold up the others, nor the queue behind them.
@@ -91,25 +96,27 @@ type statsPlatformKey struct{}
 // ReadStats verifies login and reads works and followers for p since since.
 // Cookie-based platforms check cookies without opening a tab; page-based
 // platforms open their stats page once and recognize the login page there.
-func (p *Platform) ReadStats(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
+func (p *Platform) ReadStats(ctx context.Context, b *browser.Browser, since time.Time) (stats.Snapshot, error) {
 	if p.Stats == nil {
-		return nil, -1, errors.New("该平台暂不支持读取数据")
+		return stats.Snapshot{}, errors.New("该平台暂不支持读取数据")
 	}
 	if p.Cookie != "" && p.LoginText == "" {
 		ok, err := p.CheckLogin(ctx, b)
 		if err != nil {
-			return nil, -1, err
+			return stats.Snapshot{}, err
 		}
 		if !ok {
-			return nil, -1, ErrNotLoggedIn
+			return stats.Snapshot{}, ErrNotLoggedIn
 		}
-		return p.Stats(ctx, b, since)
+		if p.LoginMark == "" {
+			return p.Stats(ctx, b, since)
+		}
 	}
-	works, followers, err := p.Stats(context.WithValue(ctx, statsPlatformKey{}, p), b, since)
+	result, err := p.Stats(context.WithValue(ctx, statsPlatformKey{}, p), b, since)
 	if err == nil && p.KeepSession {
 		KeepSessions(b)
 	}
-	return works, followers, err
+	return result, err
 }
 
 func statsPlatform(ctx context.Context) *Platform {
@@ -157,36 +164,42 @@ func (p *Platform) pageRedirectedToLogin(page *rod.Page) bool {
 // evalStats opens url and runs script, an async function of the since
 // time in seconds that resolves to the JSON of {works, followers}.
 func evalStats(ctx context.Context, b *browser.Browser, url, script string, since time.Time) ([]stats.Work, int64, error) {
+	result, err := evalSnapshot(ctx, b, url, script, since)
+	return result.Works, result.Followers, err
+}
+
+func evalSnapshot(ctx context.Context, b *browser.Browser, url, script string, since time.Time) (stats.Snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, statsTimeout)
 	defer cancel()
 	page, err := statsPage(ctx, b, url)
 	if err != nil {
-		return nil, -1, err
+		return stats.Snapshot{}, err
 	}
 	defer page.Close()
 	p := statsPlatform(ctx)
 	if p != nil && p.pageRedirectedToLogin(page) {
-		return nil, -1, ErrNotLoggedIn
+		return stats.Snapshot{}, ErrNotLoggedIn
 	}
 	res, err := page.Eval(script, since.Unix())
 	if err != nil {
 		if p != nil && !p.pageLoggedIn(page) {
-			return nil, -1, ErrNotLoggedIn
+			return stats.Snapshot{}, ErrNotLoggedIn
 		}
-		return nil, -1, err
+		return stats.Snapshot{}, err
 	}
 	var out struct {
-		Works     []jsWork `json:"works"`
-		Followers int64    `json:"followers"`
+		Works     []jsWork         `json:"works"`
+		Fans      map[string]int64 `json:"fans"`
+		Followers int64            `json:"followers"`
 	}
 	if err := json.Unmarshal([]byte(res.Value.Str()), &out); err != nil {
-		return nil, -1, err
+		return stats.Snapshot{}, err
 	}
 	works := make([]stats.Work, len(out.Works))
 	for i, w := range out.Works {
 		works[i] = w.work()
 	}
-	return works, out.Followers, nil
+	return stats.Snapshot{Works: works, Followers: out.Followers, Fans: out.Fans}, nil
 }
 
 func statsBilibili(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
@@ -406,7 +419,7 @@ func capture(ctx context.Context, b *browser.Browser, url string, matches []stri
 	}
 	// The first page of the list comes with the page itself.
 	wait := 20 * time.Second
-	for i := range 15 {
+	for i := 0; ; i++ {
 		select {
 		case <-arrived:
 			// Let what loads alongside it come in too.
@@ -430,15 +443,19 @@ func capture(ctx context.Context, b *browser.Browser, url string, matches []stri
 			wait = 6 * time.Second
 			continue
 		}
-		// Scroll whatever scrolls to its end: the window, or the list's own box.
-		page.Timeout(10 * time.Second).Eval(`() => {
+		// The infinite lists only load their next page in a visible tab.
+		if _, err := page.Timeout(5 * time.Second).Activate(); err != nil {
+			return nil, err
+		}
+		if _, err := page.Timeout(10 * time.Second).Eval(`() => {
 			for (const el of [document.scrollingElement, ...document.querySelectorAll("div, main, section, ul")]) {
 				if (el && el.scrollHeight > el.clientHeight + 20 && (el === document.scrollingElement || /auto|scroll/.test(getComputedStyle(el).overflowY))) el.scrollTop = el.scrollHeight;
 			}
-		}`)
+		}`); err != nil {
+			return nil, err
+		}
 		wait = 6 * time.Second
 	}
-	return snapshot(), nil
 }
 
 func statsKuaishou(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
@@ -567,7 +584,7 @@ func statsXiaohongshu(ctx context.Context, b *browser.Browser, since time.Time) 
 	}
 	followers, err := xhsFollowers(ctx, b)
 	if err != nil {
-		followers = -1
+		return nil, -1, err
 	}
 	return works, followers, nil
 }
@@ -611,15 +628,17 @@ func statsToutiao(ctx context.Context, b *browser.Browser, since time.Time) ([]s
 		// three weeks or so.
 		{
 			const r = await (await fetch("/api/feed/mp_provider/v1/?provider_type=mp_provider&aid=13&app_name=news_article&category=mp_all&channel=&stream_api_version=88&genre_type_switch=" + genres + "&device_platform=pc&platform_id=0&visited_uid=" + uid + "&offset=0&count=200&keyword=&client_extra_params=" + extra + "&app_id=1231")).json();
-			const cells = (r.data || []).map((d) => d.assembleCell?.itemCell).filter(Boolean);
+			if (!Array.isArray(r.data) || (!r.data.length && r.total_number)) throw new Error("头条作品列表读取失败：" + r.message);
+			const cells = r.data.map((d) => d.assembleCell?.itemCell).filter(Boolean);
 			for (const c of cells) {
 				const a = c.articleBase || {}, n = c.itemCounter || {};
 				const video = !!c.containsElements?.hasVideo;
+				const views = video ? n.videoWatchCount : n.readCount;
+				if (!Number.isSafeInteger(views) || views < 0) throw new Error("头条作品播放或阅读字段缺失");
 				works.push({
 					id: a.gidStr, title: a.title || firstLine(a.abstractText), text: a.abstractText, kind: video ? "video" : "article",
 					url: c.shareInfo?.shareURL || a.articleURL, time: a.publishTime || a.createTime,
-					// 微头条 count their impressions rather than reads.
-					views: video ? n.videoWatchCount : n.readCount || n.showCount, likes: n.diggCount, comments: n.commentCount, favorites: n.repinCount,
+					views, likes: n.diggCount, comments: n.commentCount, favorites: n.repinCount,
 				});
 			}
 		}
@@ -654,27 +673,31 @@ func statsBaijiahao(ctx context.Context, b *browser.Browser, since time.Time) ([
 func statsZhihu(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
 	return evalStats(ctx, b, "https://www.zhihu.com/creator", `async (since) => {
 		`+statsNum+`
+		if (location.pathname === "/signin") throw new Error("知乎未登录");
+		const fans = await waitText(/关注者[\s\u200b]+([\d,.]+万?)/);
+		if (fans == null) throw new Error("知乎创作主页未显示关注者总数");
 		const works = [];
-		for (let offset = 0; offset < 200; offset += 20) {
+		for (let offset = 0; ; offset += 20) {
 			const r = await (await fetch("/api/v4/creators/creations/v2/all?start=0&end=0&limit=20&offset=" + offset + "&need_co_creation=1&sort_type=created")).json();
-			const list = r.data || [];
+			if (!Array.isArray(r.data)) throw new Error("知乎内容管理读取失败：" + (r.error?.message || r.error?.code || "缺少作品列表"));
+			const list = r.data;
 			for (const x of list) {
 				const d = x.data || {}, n = x.reaction || {};
-				const article = x.type === "article";
+				const video = x.type === "zvideo" || (x.type === "pin" && Array.isArray(d.content) && d.content.some(c => c.type === "video"));
+				const views = video ? n.play_count : n.read_count;
+				if (!Number.isSafeInteger(views) || views < 0) throw new Error("知乎作品播放或阅读字段缺失：" + x.type);
 				const content = Array.isArray(d.content) ? d.content[0]?.own_text || d.content[0]?.content : d.content;
 				works.push({
 					id: String(d.id), title: d.title || firstLine(content || d.excerpt), text: (content || d.excerpt || "").replace(/<[^>]+>/g, " "),
-					// The app posts videos (they list as 想法) and articles.
-					kind: article ? "article" : "video",
-					url: article ? "https://zhuanlan.zhihu.com/p/" + d.id : x.type === "zvideo" ? "https://www.zhihu.com/zvideo/" + d.id : "https://www.zhihu.com/pin/" + d.id,
-					time: d.created_time, views: n.play_count || n.read_count || 0, likes: (n.vote_up_count || 0) + (n.like_count || 0),
+					kind: video ? "video" : "article",
+					url: x.type === "article" ? "https://zhuanlan.zhihu.com/p/" + d.id : x.type === "zvideo" ? "https://www.zhihu.com/zvideo/" + d.id : "https://www.zhihu.com/pin/" + d.id,
+					time: d.created_time, views, likes: (n.vote_up_count || 0) + (n.like_count || 0),
 					comments: n.comment_count || 0, shares: n.repin_count || 0, favorites: n.collect_count || 0,
 				});
 			}
 			if (r.paging?.is_end || !list.length || works.at(-1).time < since) break;
 		}
-		const me = await (await fetch("/api/v4/me?include=follower_count")).json();
-		return JSON.stringify({works, followers: me.follower_count ?? -1});
+		return JSON.stringify({works, followers:num(fans)});
 	}`, since)
 }
 
@@ -730,7 +753,7 @@ func statsDayu(ctx context.Context, b *browser.Browser, since time.Time) ([]stat
 	return evalStats(ctx, b, "https://mp.dayu.com/dashboard/index", `async (since) => {
 		`+statsNum+`
 		const works = [];
-		for (let page = 1; page <= 10; page++) {
+		for (let page = 1; ; page++) {
 			const d = (await (await fetch("/dashboard/getNewContentList?keyword=&currentView=all&source=all&currentTab=all&page=" + page + "&_=" + Date.now())).json()).dataList;
 			if (!d) throw new Error("作品列表没有返回数据");
 			for (const a of d.data || []) {
@@ -745,28 +768,38 @@ func statsDayu(ctx context.Context, b *browser.Browser, since time.Time) ([]stat
 			}
 			if (page >= (d.totalPage || 1) || !works.length || works.at(-1).time < since) break;
 		}
-		// An account without followers shows "--".
-		const fans = await waitText(/粉丝数\s*([\d,.]+万?)/);
-		return JSON.stringify({works, followers: fans == null ? -1 : num(fans)});
+		// The dashboard explicitly marks suspended fan reporting with "--".
+		const fans = await waitText(/粉丝数\s*([\d,.]+万?|--)/);
+		return JSON.stringify({works, followers: fans == null || fans === "--" ? -1 : num(fans)});
 	}`, since)
 }
 
-func statsSohu(ctx context.Context, b *browser.Browser, since time.Time) ([]stats.Work, int64, error) {
-	return evalStats(ctx, b, "https://tv.sohu.com/s/center/index.html#/", `async (since) => {
+func statsSohu(ctx context.Context, b *browser.Browser, since time.Time) (stats.Snapshot, error) {
+	return evalSnapshot(ctx, b, "https://tv.sohu.com/s/center/index.html#/", `async (since) => {
 		const works = [];
 		let cursor = "";
-		for (let i = 0; i < 10; i++) {
+		const seen = new Set();
+		while (true) {
+			if (seen.has(cursor)) throw new Error("搜狐视频分页重复");
+			seen.add(cursor);
 			const r = await (await fetch("https://my.tv.sohu.com/user/a/rvideo/myVideos/datas.do?includeCo=true&vStatus=6&keyword=&startTime=&endTime=&uploadFrom=8&orderBy=2&orderType=by_upload&mediaType=0&cursor=" + cursor, {credentials: "include"})).json();
 			if (r.status !== 200) throw new Error(r.statusText || "status " + r.status);
 			for (const v of r.data || []) works.push({
 				id: String(v.id), title: v.title, text: v.introduction, kind: "video", url: v.url,
 				time: Math.floor(v.uploadTime / 1000), views: v.videoPlayCount || 0,
 			});
-			if (!r.hasNext || !works.length || works.at(-1).time < since) break;
+			if (!r.hasNext || !r.data?.length || works.at(-1).time < since) break;
 			cursor = r.nextCursor;
 		}
-		// The creator center shows no follower count.
-		return JSON.stringify({works, followers: -1});
+		const board = await (await fetch("https://my.tv.sohu.com/user/wm/databoard/get", {credentials: "include"})).json();
+		const fans = board.data?.totalFansCount;
+		if (board.status !== 200 || !/^\d+$/.test(fans)) throw new Error("搜狐视频数据分析未返回粉丝数");
+		const history = {};
+		for (const x of board.data.fansDaily) {
+			if (!/^\d{8}$/.test(x.date) || !Number.isSafeInteger(x.count)) throw new Error("搜狐视频粉丝趋势格式异常");
+			history[x.date.slice(0,4)+"-"+x.date.slice(4,6)+"-"+x.date.slice(6)] = x.count;
+		}
+		return JSON.stringify({works, followers: Number(fans), fans:history});
 	}`, since)
 }
 
@@ -817,8 +850,10 @@ func statsMgtv(ctx context.Context, b *browser.Browser, since time.Time) ([]stat
 			});
 			if (page >= (r.data?.totalPage || 1) || !list.length || works.at(-1).time < since) break;
 		}
-		// The platform shows no follower count.
-		return JSON.stringify({works, followers: -1});
+		const base = await (await fetch("https://damang.api.mgtv.com/admin/creator/center/data/base?ticket=" + c.HDCN + "&uuid=" + c.uuid)).json();
+		const fans = base.data?.total_fans;
+		if (base.code !== 200 || !/^\d+$/.test(fans)) throw new Error("芒果 TV 创作首页未返回累计订阅数");
+		return JSON.stringify({works, followers: Number(fans)});
 	}`, since)
 }
 
@@ -962,13 +997,18 @@ func statsCSDN(ctx context.Context, b *browser.Browser, since time.Time) ([]stat
 			Time: at(a.PostTime).Unix(), Views: views, Likes: a.DiggCount, Comments: comments, Favorites: a.CollectCount,
 		}.work())
 	}
+	videos, _, err := evalStats(ctx, b, "https://mp.csdn.net/mp_others/manage/video", csdnVideos, since)
+	if err != nil {
+		return nil, -1, fmt.Errorf("CSDN 视频管理: %w", err)
+	}
+	works = append(works, videos...)
 	_, followers, err := evalStats(ctx, b, "https://mp.csdn.net/", `async () => {
 		`+statsNum+`
 		const fans = await waitText(/粉丝数\s*([\d,.]+万?)/);
 		return JSON.stringify({works: [], followers: fans == null ? -1 : num(fans)});
 	}`, since)
 	if err != nil {
-		followers = -1
+		return nil, -1, err
 	}
 	return works, followers, nil
 }

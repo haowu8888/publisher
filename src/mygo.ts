@@ -673,6 +673,7 @@ export interface Work {
   materialId?: string;
   metrics: Metrics;
   viewsPending?: boolean;
+  recheckViews?: boolean;
   checkedAt: string;
   marks?: Record<string, Metrics>;
   gains?: Record<string, number>;

@@ -485,7 +485,7 @@ func (d *Data) markActive(p *platforms.Platform, on bool) {
 // isSerialStats reports whether p uses network capture / pagination clicks
 // or strict rate limiting and should not run alongside another such read.
 func isSerialStats(id string) bool {
-	return id == "kuaishou" || id == "xiaohongshu" || id == "csdn" || id == "mgtv"
+	return id == "kuaishou" || id == "xiaohongshu" || id == "csdn" || id == "mgtv" || id == "sohuhao"
 }
 
 // collect reads the given logged-in platforms with bounded concurrency;
@@ -545,17 +545,17 @@ func (d *Data) collect(ctx context.Context, list []*platforms.Platform, lookback
 }
 
 func (d *Data) collectOne(ctx context.Context, p *platforms.Platform, since time.Time) error {
-	if p.ID == "weibo" && d.stats.NeedsWeiboBaseline() {
+	if d.stats.NeedsBaseline(p.ID) {
 		since = time.Now().Add(-statsShown)
 	}
-	works, followers, err := p.ReadStats(ctx, d.browser, since)
+	result, err := p.ReadStats(ctx, d.browser, since)
 	if err != nil {
 		if errors.Is(err, platforms.ErrNotLoggedIn) {
 			d.accounts.record(p, false)
 		}
 		return err
 	}
-	return d.stats.Record(p.ID, works, followers, time.Now(), matcher(d.store.Materials()))
+	return d.stats.RecordSnapshot(p.ID, result, stats.ReadOptions{Now: time.Now(), Match: matcher(d.store.Materials())})
 }
 
 // matchWindow is how far apart a material's publish, as the app saw it,

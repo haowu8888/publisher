@@ -47,6 +47,7 @@ type Work struct {
 	Metrics Metrics `json:"metrics"`
 	// ViewsPending marks a video whose old post reads cannot serve as a play baseline.
 	ViewsPending bool      `json:"viewsPending,omitempty"`
+	RecheckViews bool      `json:"recheckViews,omitempty"`
 	CheckedAt    time.Time `json:"checkedAt"`
 	// Marks are the counts at set ages after publishing, by Mark name, so
 	// works published at different times compare alike.
@@ -111,9 +112,10 @@ type Run struct {
 
 // Data is everything the file holds.
 type Data struct {
-	SplitViews     bool             `json:"splitViews"`
-	WeiboPlaysFrom string           `json:"weiboPlaysFrom,omitempty"`
-	Works          map[string]*Work `json:"works"`
+	DistinctCounters bool             `json:"distinctCounters"`
+	SplitViews       bool             `json:"splitViews"`
+	WeiboPlaysFrom   string           `json:"weiboPlaysFrom,omitempty"`
+	Works            map[string]*Work `json:"works"`
 	// Followers are each platform's follower counts by local date,
 	// "2006-01-02", the last read of the day.
 	Followers map[string]map[string]int64 `json:"followers"`
@@ -164,110 +166,13 @@ func Open(path string) (*Store, error) {
 		s.restoreArticleReads()
 		s.d.SplitViews = true
 	}
+	if !s.d.DistinctCounters {
+		for _, w := range s.d.Works {
+			w.RecheckViews = w.Platform == "toutiao" && w.Kind == "article" || w.Platform == "zhihu" && w.Kind == "video"
+		}
+		s.d.DistinctCounters = true
+	}
 	return s, nil
-}
-
-// Record takes in what a read of platform found at now: its works, and its
-// followers unless negative. match names the material a work not matched
-// before was published from, or "".
-func (s *Store) Record(platform string, works []Work, followers int64, now time.Time, match func(Work) string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	today := now.Format(time.DateOnly)
-	if platform == "weibo" && s.d.WeiboPlaysFrom == "" {
-		s.d.WeiboPlaysFrom = today
-	}
-	// The platform's very first read only sets the base.
-	first := true
-	for _, w := range s.d.Works {
-		if w.Platform == platform {
-			first = false
-			break
-		}
-	}
-	// A work listed twice in one read (a pinned one, or a second list the
-	// page fetched with the counts left out) counts once, with its higher
-	// views; otherwise the lower one is kept and the next read gains it all
-	// again.
-	seen := map[string]int{}
-	var list []Work
-	for _, w := range works {
-		w.Platform = platform
-		if i, ok := seen[w.Key()]; ok {
-			if w.Metrics.Views > list[i].Metrics.Views {
-				list[i] = w
-			}
-			continue
-		}
-		seen[w.Key()] = len(list)
-		list = append(list, w)
-	}
-	var gain Gain
-	for _, w := range list {
-		old := s.d.Works[w.Key()]
-		if old != nil && w.Metrics.Views < old.Metrics.Views {
-			// Views do not go down; a read that shows fewer (as 0 on
-			// 2026-12-12 on Kuaishou) is wrong and keeps the counts before.
-			w.Metrics = old.Metrics
-		}
-		var g Metrics
-		if old != nil {
-			w.MaterialID, w.Marks, w.Gains = old.MaterialID, old.Marks, old.Gains
-			g = Metrics{Views: max(0, w.Metrics.Views-old.Metrics.Views), Likes: max(0, w.Metrics.Likes-old.Metrics.Likes), Comments: max(0, w.Metrics.Comments-old.Metrics.Comments)}
-			if old.ViewsPending {
-				g.Views = 0
-			}
-		} else if !first && now.Sub(w.PublishedAt) <= freshAge {
-			g = w.Metrics
-		}
-		gain.Views += g.Views
-		if w.Kind == "article" {
-			gain.Reads += g.Views
-		}
-		gain.Likes += g.Likes
-		gain.Comments += g.Comments
-		if g.Views > 0 {
-			if w.Gains == nil {
-				w.Gains = map[string]int64{}
-			}
-			w.Gains[today] += g.Views
-		}
-		if w.MaterialID == "" && match != nil {
-			w.MaterialID = match(w)
-		}
-		w.CheckedAt = now
-		age := now.Sub(w.PublishedAt)
-		for _, m := range Marks {
-			if _, ok := w.Marks[m.Name]; !ok && age >= m.Age && age < m.Age+m.Grace {
-				if w.Marks == nil {
-					w.Marks = map[string]Metrics{}
-				}
-				w.Marks[m.Name] = w.Metrics
-			}
-		}
-		s.d.Works[w.Key()] = &w
-	}
-	if gain != (Gain{}) {
-		if s.d.Daily[platform] == nil {
-			s.d.Daily[platform] = map[string]Gain{}
-		}
-		g := s.d.Daily[platform][today]
-		g.Views += gain.Views
-		g.Reads += gain.Reads
-		g.Likes += gain.Likes
-		g.Comments += gain.Comments
-		s.d.Daily[platform][today] = g
-	}
-	if followers >= 0 {
-		if s.d.Followers[platform] == nil {
-			s.d.Followers[platform] = map[string]int64{}
-		}
-		s.d.Followers[platform][today] = followers
-	}
-	s.d.Runs[platform] = Run{At: now, Works: len(list)}
-	s.d.LastRun = now
-	s.prune(now)
-	return s.save()
 }
 
 // Failed records that reading platform failed at now.
@@ -305,13 +210,14 @@ func (s *Store) Data() Data {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := Data{
-		SplitViews:     s.d.SplitViews,
-		WeiboPlaysFrom: s.d.WeiboPlaysFrom,
-		Works:          make(map[string]*Work, len(s.d.Works)),
-		Followers:      make(map[string]map[string]int64, len(s.d.Followers)),
-		Runs:           maps.Clone(s.d.Runs),
-		LastRun:        s.d.LastRun,
-		LastFull:       s.d.LastFull,
+		DistinctCounters: s.d.DistinctCounters,
+		SplitViews:       s.d.SplitViews,
+		WeiboPlaysFrom:   s.d.WeiboPlaysFrom,
+		Works:            make(map[string]*Work, len(s.d.Works)),
+		Followers:        make(map[string]map[string]int64, len(s.d.Followers)),
+		Runs:             maps.Clone(s.d.Runs),
+		LastRun:          s.d.LastRun,
+		LastFull:         s.d.LastFull,
 	}
 	for k, w := range s.d.Works {
 		c := *w

@@ -54,6 +54,7 @@ function platformCard(p: StatsInfo["platforms"][number], running: boolean, readi
   const f = p.followers;
   const { now, weekAgo, base, delta } = followerDelta(f);
   const run = p.run;
+  const unavailable = p.id === "dayu" && !now && !run.error && run.works > 0;
   const hasRun = !!run.at && new Date(run.at).getFullYear() >= 2000;
   const dotCls = reading ? "info" : !hasRun ? "idle" : run.error ? "bad" : "ok";
   const status = reading
@@ -65,7 +66,7 @@ function platformCard(p: StatsInfo["platforms"][number], running: boolean, readi
         : `<small class="muted">${esc(whenText(run.at))} · ${run.works} 条</small>`;
   return `<div class="stat-card${reading ? " reading" : ""}">
     <div class="stat-head"><span class="dot ${dotCls}"></span><span class="stat-name">${esc(p.name)}</span></div>
-    <div class="stat-num">${now ? count(now.count) : "—"}<small> 粉丝</small>${spark(f, p.name)}</div>
+    <div class="stat-num">${now ? count(now.count) : "—"}<small> ${unavailable ? "平台暂未提供粉丝数" : "粉丝"}</small>${spark(f, p.name)}</div>
     <div class="stat-delta ${delta && delta > 0 ? "up" : delta && delta < 0 ? "down" : ""}">${delta === undefined ? "&nbsp;" : `${delta >= 0 ? "+" : ""}${delta} <small class="muted">${weekAgo ? "近 7 天" : `自 ${base!.date.slice(5)}`}</small>`}</div>
     <div class="stat-run"><span>${status}</span><button class="link" data-collect-one="${p.id}" ${running ? "disabled" : ""} title="单独重新读取${esc(p.name)}数据">重读</button></div>
   </div>`;
