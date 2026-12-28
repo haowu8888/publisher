@@ -12,38 +12,56 @@ import (
 	"time"
 
 	"publisher/internal/activity"
+	"publisher/internal/platforms"
 	"publisher/internal/radar"
 	"publisher/internal/schedule"
 	"publisher/internal/store"
 )
 
-func (x *Activities) pending(c activity.Catalog, only string) []activity.Video {
+type matchScope struct{ material, platform string }
+
+func (s matchScope) force() bool { return s.material != "" || s.platform != "" }
+
+func (s matchScope) filters(ids []string) []string {
+	if s.platform == "" {
+		return ids
+	}
+	if slices.Contains(ids, s.platform) {
+		return []string{s.platform}
+	}
+	return nil
+}
+
+func (x *Activities) pending(c activity.Catalog, scope matchScope) []activity.Video {
 	sc := x.data.store.Schedule()
 	byKind := map[store.Kind][]activity.Campaign{}
 	for _, kind := range store.Kinds {
-		byKind[kind] = activity.CandidatesFor(c, sc.Platforms[kind], kind)
+		byKind[kind] = activity.CandidatesFor(c, scope.filters(sc.Platforms[kind]), kind)
 	}
 	var pending []activity.Video
 	materials := x.data.store.Materials()
-	if only == "" {
+	if scope.material == "" {
 		materials = schedule.Pending(x.data.store, sc)
 	}
 	for _, m := range materials {
-		if len(byKind[m.Kind]) == 0 || only != "" && m.ID != only || only == "" && !m.ScheduledAt.IsZero() {
+		if len(byKind[m.Kind]) == 0 || scope.material != "" && m.ID != scope.material || scope.material == "" && !m.ScheduledAt.IsZero() {
 			continue
 		}
 		v := activity.Summary(m)
-		if only != "" || c.Matches[v.ID].Fingerprint != activity.Version(v, byKind[m.Kind]) {
+		if scope.force() || !c.Matches[v.ID].Current(v, byKind[m.Kind]) {
 			pending = append(pending, v)
 		}
 	}
 	return pending
 }
 
-func (x *Activities) analyze(only string) error {
+func (x *Activities) analyze(scope matchScope) error {
 	c := x.catalog.Read()
-	pending := x.pending(c, only)
+	pending := x.pending(c, scope)
 	if len(pending) == 0 {
+		if scope.platform != "" {
+			return fmt.Errorf("%s 暂无可匹配活动或待发素材", platforms.ActivitySource(scope.platform).Name)
+		}
 		return nil
 	}
 	model := x.radar.Settings().Model("scoring")
@@ -54,21 +72,36 @@ func (x *Activities) analyze(only string) error {
 	sc := x.data.store.Schedule()
 	for _, kind := range store.Kinds {
 		videos := slices.DeleteFunc(slices.Clone(pending), func(v activity.Video) bool { return v.Kind != kind })
-		items := activity.CandidatesFor(c, sc.Platforms[kind], kind)
-		if err := x.analyzeKind(ask, kind, activity.Batch{Items: items, Videos: videos}); err != nil {
+		items := activity.CandidatesFor(c, scope.filters(sc.Platforms[kind]), kind)
+		run := activityAnalysis{catalog: c, scope: scope, ask: ask}
+		if err := x.analyzeKind(run, kind, activity.Batch{Items: items, Videos: videos}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (x *Activities) analyzeKind(ask activity.Analyze, kind store.Kind, job activity.Batch) error {
+type activityAnalysis struct {
+	catalog activity.Catalog
+	scope   matchScope
+	ask     activity.Analyze
+}
+
+func (x *Activities) analyzeKind(run activityAnalysis, kind store.Kind, job activity.Batch) error {
 	const batchSize = 3
 	done := 0
 	for batch := range slices.Chunk(job.Videos, batchSize) {
 		done += len(batch)
-		x.setStage(fmt.Sprintf("AI 匹配%s · %d / %d", schedule.KindName(kind), done, len(job.Videos)))
-		result, err := activity.Assess(context.Background(), ask, activity.Batch{Items: job.Items, Videos: batch})
+		label := schedule.KindName(kind)
+		if run.scope.platform != "" {
+			label = platforms.ActivitySource(run.scope.platform).Name + " · " + label
+		}
+		x.setStage(fmt.Sprintf("AI 匹配%s · %d / %d", label, done, len(job.Videos)))
+		items := run.staleCampaigns(job.Items, batch)
+		if len(items) == 0 {
+			continue
+		}
+		result, err := activity.Assess(context.Background(), run.ask, activity.Batch{Items: items, Videos: batch})
 		if err != nil {
 			return err
 		}
@@ -79,10 +112,30 @@ func (x *Activities) analyzeKind(ask activity.Analyze, kind store.Kind, job acti
 	return nil
 }
 
+func (run activityAnalysis) staleCampaigns(items []activity.Campaign, videos []activity.Video) []activity.Campaign {
+	if run.scope.force() {
+		return items
+	}
+	groups := activity.ByPlatform(items)
+	stale := map[string]bool{}
+	for id, group := range groups {
+		stale[id] = slices.ContainsFunc(videos, func(v activity.Video) bool { return !run.catalog.Matches[v.ID].Current(v, group) })
+	}
+	out := []activity.Campaign{}
+	for _, a := range items {
+		if stale[a.Platform] {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 func (x *Activities) storeRanks(result map[string]activity.Ranking) error {
 	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
 		c.Matches = maps.Clone(c.Matches)
-		maps.Copy(c.Matches, result)
+		for id, rank := range result {
+			c.Matches[id] = c.Matches[id].Merge(rank)
+		}
 		return c, nil
 	})
 }
@@ -104,7 +157,8 @@ func (q activityQueue) Plans(ctx context.Context, t store.Task) []activity.Plan 
 		if !slices.ContainsFunc(activity.CandidatesFor(c, ids, m.Kind), func(a activity.Campaign) bool { return a.Platform == t.Platform }) {
 			return nil
 		}
-		if err := x.ensureMatch(ctx, m, c); err != nil {
+		r := activity.Request{Video: m, Platform: t.Platform, Platforms: ids}
+		if err := x.ensureMatch(ctx, c, r); err != nil {
 			return []activity.Plan{{Note: "活动匹配失败：" + err.Error()}}
 		}
 		c = x.catalog.Read()
@@ -122,10 +176,11 @@ func (q activityQueue) Plans(ctx context.Context, t store.Task) []activity.Plan 
 	return plans
 }
 
-func (x *Activities) ensureMatch(ctx context.Context, m store.Material, c activity.Catalog) error {
+func (x *Activities) ensureMatch(ctx context.Context, c activity.Catalog, r activity.Request) error {
+	m := r.Video
 	v := activity.Summary(m)
-	items := activity.CandidatesFor(c, x.data.store.Schedule().Platforms[m.Kind], m.Kind)
-	if len(items) == 0 || c.Matches[m.ID].Fingerprint == activity.Version(v, items) {
+	items := activity.CandidatesFor(c, []string{r.Platform}, m.Kind)
+	if len(items) == 0 || c.Matches[m.ID].Current(v, items) {
 		return nil
 	}
 	model := x.radar.Settings().Model("scoring")

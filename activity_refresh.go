@@ -30,7 +30,7 @@ func (x *Activities) watch() {
 			}
 			continue
 		}
-		if c.Error == "" && x.pending(c, "") != nil {
+		if c.Error == "" && x.pending(c, matchScope{}) != nil {
 			if err := x.Match(""); err != nil {
 				log.Println("activities:", err)
 			}
@@ -43,15 +43,44 @@ func (x *Activities) Refresh() error {
 		return errors.New("发布中，请等待本轮结束")
 	}
 	return x.launch("准备读取活动", func() error {
-		if err := x.scan(); err != nil {
+		if err := x.scan(x.ids(), true); err != nil {
 			return err
 		}
-		return x.analyze("")
+		return x.analyze(matchScope{})
 	})
 }
 
 func (x *Activities) Match(id string) error {
-	return x.launch("正在匹配视频", func() error { return x.analyze(id) })
+	return x.launch("正在匹配素材", func() error { return x.analyze(matchScope{material: id}) })
+}
+
+func (x *Activities) RefreshPlatform(id string) error {
+	if err := x.checkActivityPlatform(id); err != nil {
+		return err
+	}
+	src := platforms.ActivitySource(id)
+	if !src.CanRefresh {
+		return fmt.Errorf("%s 尚未接入活动读取入口", src.Name)
+	}
+	if x.data.tasksBusy() {
+		return errors.New("发布中，请等待本轮结束")
+	}
+	return x.launch("读取活动 · "+src.Name, func() error { return x.scan([]string{id}, false) })
+}
+
+func (x *Activities) MatchPlatform(id string) error {
+	if err := x.checkActivityPlatform(id); err != nil {
+		return err
+	}
+	return x.launch("匹配活动 · "+platforms.ActivitySource(id).Name,
+		func() error { return x.analyze(matchScope{platform: id}) })
+}
+
+func (x *Activities) checkActivityPlatform(id string) error {
+	if id == "" || !slices.Contains(x.ids(), id) {
+		return errors.New("该平台未在定时发布中勾选")
+	}
+	return nil
 }
 
 func (x *Activities) launch(stage string, run func() error) error {
@@ -81,7 +110,7 @@ func (x *Activities) launch(stage string, run func() error) error {
 	return nil
 }
 
-func (x *Activities) scan() error {
+func (x *Activities) scan(ids []string, full bool) error {
 	ctx, cancel, done, ok := x.data.start()
 	if !ok {
 		return errors.New("正在读取作品数据，请稍后刷新活动")
@@ -98,7 +127,7 @@ func (x *Activities) scan() error {
 		close(done)
 		StatsUpdated.Broadcast(x.data.Info())
 	}()
-	for _, id := range x.ids() {
+	for _, id := range ids {
 		if !platforms.ScansActivities(id) {
 			continue
 		}
@@ -124,6 +153,12 @@ func (x *Activities) scan() error {
 		if err := x.merge(src, items); err != nil {
 			return err
 		}
+		if !full && src.Error != "" {
+			return fmt.Errorf("读取%s活动：%s", src.Name, src.Error)
+		}
+	}
+	if !full {
+		return nil
 	}
 	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) { c.Updated = time.Now().Unix(); return c, nil })
 }

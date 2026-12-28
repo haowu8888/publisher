@@ -61,12 +61,13 @@ func (a Campaign) Accepts(kind store.Kind) bool {
 }
 
 type Source struct {
-	Platform string `json:"platform"`
-	Name     string `json:"name"`
-	URL      string `json:"url"`
-	Note     string `json:"note"`
-	Error    string `json:"error"`
-	Checked  int64  `json:"checked"`
+	Platform   string `json:"platform"`
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Note       string `json:"note"`
+	Error      string `json:"error"`
+	Checked    int64  `json:"checked"`
+	CanRefresh bool   `json:"canRefresh"`
 }
 
 type Policy struct {

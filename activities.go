@@ -40,7 +40,11 @@ func newActivities(path string, d *Data, r *radar.Radar) (*Activities, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Activities{catalog: c, data: d, radar: r}, nil
+	x := &Activities{catalog: c, data: d, radar: r}
+	if err := x.upgradeRanks(); err != nil {
+		return nil, err
+	}
+	return x, nil
 }
 
 func (x *Activities) ids() []string {
@@ -90,8 +94,8 @@ func (x *Activities) Info() ActivityInfo {
 	}
 	for _, v := range x.data.store.Materials() {
 		rank, ok := c.Matches[v.ID]
-		if ok && rank.Fingerprint == activity.Version(activity.Summary(v), items[v.Kind]) {
-			out.Matches[v.ID] = slices.DeleteFunc(slices.Clone(rank.Matches), func(m activity.Match) bool { return c.Ignored[m.ID] })
+		if matches, known := rank.Visible(activity.Summary(v), items[v.Kind]); ok && known {
+			out.Matches[v.ID] = slices.DeleteFunc(slices.Clone(matches), func(m activity.Match) bool { return c.Ignored[m.ID] })
 		}
 	}
 	return out

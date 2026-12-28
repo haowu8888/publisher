@@ -41,6 +41,7 @@ export interface ActivitySource {
   note: string;
   error: string;
   checked: number;
+  canRefresh: boolean;
 }
 
 export interface Builtin {
@@ -1210,8 +1211,14 @@ export const Activities = {
   match(id: string): Promise<void> {
     return call("Activities.Match", id);
   },
+  matchPlatform(id: string): Promise<void> {
+    return call("Activities.MatchPlatform", id);
+  },
   refresh(): Promise<void> {
     return call("Activities.Refresh");
+  },
+  refreshPlatform(id: string): Promise<void> {
+    return call("Activities.RefreshPlatform", id);
   },
   remove(id: string): Promise<void> {
     return call("Activities.Remove", id);

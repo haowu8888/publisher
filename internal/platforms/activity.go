@@ -43,7 +43,7 @@ func ActivitySource(id string) activity.Source {
 	if !ok {
 		s = activityPage{url: p.HomeURL, note: "暂未接入活动列表"}
 	}
-	return activity.Source{Platform: id, Name: p.Name, URL: s.url, Note: s.note}
+	return activity.Source{Platform: id, Name: p.Name, URL: s.url, Note: s.note, CanRefresh: ScansActivities(id)}
 }
 
 func ScansActivities(id string) bool {

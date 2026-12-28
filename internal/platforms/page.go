@@ -582,7 +582,18 @@ func waitPublished(ctx context.Context, page *rod.Page, urlMarks []string, text 
 
 // waitPublishedFor is waitPublished, waiting no longer than wait.
 func waitPublishedFor(ctx context.Context, page *rod.Page, urlMarks []string, text string, wait time.Duration) error {
-	re := regexp.MustCompile(text)
+	return waitPublishedWith(ctx, page, publishCheck{urlMarks: urlMarks, text: text, wait: wait})
+}
+
+type publishCheck struct {
+	urlMarks []string
+	text     string
+	wait     time.Duration
+	prompt   func(*rod.Page) error
+}
+
+func waitPublishedWith(ctx context.Context, page *rod.Page, check publishCheck) error {
+	re := regexp.MustCompile(check.text)
 	startNotes(page)
 	said := false
 	// The success text may be on the page all along, as in Toutiao's hint
@@ -592,11 +603,11 @@ func waitPublishedFor(ctx context.Context, page *rod.Page, urlMarks []string, te
 		said = loginLost.MatchString(res.Value.Str())
 		seen = len(re.FindAllString(res.Value.Str(), -1))
 	}
-	for deadline := time.Now().Add(wait); ; {
+	for deadline := time.Now().Add(check.wait); ; {
 		if info, err := page.Timeout(evalTimeout).Info(); err == nil {
 			path, _, _ := strings.Cut(info.URL, "?")
 			path, _, _ = strings.Cut(path, "#")
-			for _, m := range urlMarks {
+			for _, m := range check.urlMarks {
 				if end, ok := strings.CutSuffix(m, "$"); ok && strings.HasSuffix(path, end) || !ok && strings.Contains(info.URL, m) {
 					return nil
 				}
@@ -624,6 +635,11 @@ func waitPublishedFor(ctx context.Context, page *rod.Page, urlMarks []string, te
 				return fmt.Errorf("提交后未看到成功提示，页面显示：%s", said)
 			}
 			return errors.New("提交后未看到成功提示，请在浏览器中查看")
+		}
+		if check.prompt != nil {
+			if err := check.prompt(page); err != nil {
+				return err
+			}
 		}
 		if err := sleep(ctx, 2*time.Second); err != nil {
 			return err

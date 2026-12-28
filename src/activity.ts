@@ -130,6 +130,13 @@ function platformPanel(d: ActivityInfo) {
   const sections = [["catalog", "活动库"], ["history", "参与记录"], ["sources", source.error ? "来源 · 读取异常" : "来源"]];
   const body = section === "sources" ? sourcePanel(source, stats[0]![1]) : section === "history" ? history(entries) : tools(items);
   return `${platformTabs(d.sources)}
+    <div class="ac-platform-actions">
+      <small class="muted">${source.error?"本平台最近一次读取失败":source.checked ? "本平台读取于 "+new Date(source.checked*1000).toLocaleString("zh-CN") : "本平台尚未自动读取"}</small>
+      <div class="row">
+        <button data-ac="refresh-platform" data-id="${esc(source.platform)}" ${d.stage || !source.canRefresh ? "disabled" : ""} title="${source.canRefresh?"只读取当前平台活动":"当前平台尚未接入活动读取入口"}">刷新本平台</button>
+        <button data-ac="match-platform" data-id="${esc(source.platform)}" ${d.stage?"disabled":""} title="用当前平台的活动重新匹配待发素材">匹配本平台</button>
+      </div>
+    </div>
     <div class="stat-cards kpis kpis-4">${stats.map(([name, total]) => `<div class="stat-card"><div class="stat-name">${name}</div><div class="stat-num">${total}</div></div>`).join("")}</div>
     <div class="ac-bar"><div class="segmented">${sections.map(([key, name]) => `<button class="${section===key?"active":""}" data-ac="tab" data-id="${key}">${name}</button>`).join("")}</div>
     <small class="muted">${d.policy.enabled?"发布时优先参加最合适的活动":"自动参与已关闭"}</small></div>
@@ -199,6 +206,8 @@ export async function activityClick(el:HTMLButtonElement){
     if(ac==="policy")return policyDialog(data.policy);
     if(ac==="refresh")await Activities.refresh();
     if(ac==="match")await Activities.match(id);
+    if(ac==="refresh-platform")await Activities.refreshPlatform(id);
+    if(ac==="match-platform")await Activities.matchPlatform(id);
     if(ac==="ignore"||ac==="restore"){
       await Activities.ignore(id, ac==="ignore");
       toast(ac==="ignore"?"已隐藏，后续发布会跳过此活动":"已恢复");

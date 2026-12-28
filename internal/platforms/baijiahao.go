@@ -64,15 +64,9 @@ func bjhVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	if err := fill(page, editor, title); err != nil {
 		return err
 	}
-	// A topic shows as "#tag#", after a space.
-	room := bjhVideoLimits.Title - utf8.RuneCountInString(title)
-	for _, tag := range m.Tags {
-		if room -= utf8.RuneCountInString(tag) + 3; room < 0 {
-			break
-		}
-		if err := bjhTopic(ctx, page, editor, tag, j.activityTopic(tag)); err != nil {
-			return err
-		}
+	topicNote, err := bjhVideoTopics(ctx, page, editor, j, title)
+	if err != nil {
+		return err
 	}
 
 	if s, ok := bjhStatements[m.Statement]; ok {
@@ -94,35 +88,10 @@ func bjhVideo(ctx context.Context, b *browser.Browser, j Job) error {
 		return err
 	}
 	if j.Mode == store.ModeReview {
-		j.Report(reviewNote + note)
+		j.Report(reviewNote + note + topicNote)
 		return nil
 	}
-	return bjhSubmit(ctx, page, j, note)
-}
-
-// bjhTopic types "#tag" at the end of the description and picks the
-// suggested topic of that name, or else the first one suggested. Typed
-// text no topic matches stays text.
-func bjhTopic(ctx context.Context, page *rod.Page, editor *rod.Element, tag string, exact bool) error {
-	if err := typeInto(page, editor, " #"+tag); err != nil {
-		return err
-	}
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
-		if err := sleep(ctx, 500*time.Millisecond); err != nil {
-			return err
-		}
-		res, err := page.Timeout(evalTimeout).Eval(`(tag,exact) => {
-			const items = [...document.querySelectorAll('[class*="topicItem"]')].filter((e) => e.offsetParent);
-			const name = (e) => e.querySelector('[class*="topicName"]')?.textContent.replace(/[#\s]/g, "");
-			const el = items.find((e) => name(e) === tag) ?? (exact ? null : items[0]);
-			if (el) el.click();
-			return !!el;
-		}`, tag, exact)
-		if err == nil && res.Value.Bool() {
-			return sleep(ctx, 500*time.Millisecond)
-		}
-	}
-	return nil
+	return bjhSubmit(ctx, page, j, note+topicNote)
 }
 
 // bjhStatements are Baijiahao's creation statements (创作声明), by those
@@ -418,15 +387,20 @@ func bjhSubmit(ctx context.Context, page *rod.Page, j Job, note string) error {
 	// nothing (seen with an article, its pictures just stored); a later
 	// click publishes. One that went through leaves the form, so a click
 	// is never repeated after the page has answered.
+	handled := false
+	startNotes(page)
 	for try := 1; ; try++ {
 		if err := clickVisible(ctx, page, "button", "^发布$", 10*time.Second); err != nil {
 			return err
 		}
-		err := waitPublishedFor(ctx, page, []string{"rc/content", "rc/clue"}, "发布成功|提交成功", 30*time.Second)
+		err := waitPublishedWith(ctx, page, publishCheck{
+			urlMarks: []string{"rc/content", "rc/clue"}, text: "发布成功|提交成功", wait: 30 * time.Second,
+			prompt: func(page *rod.Page) error { return bjhTopicWarning(page, &handled) },
+		})
 		if err == nil {
 			break
 		}
-		if try == 3 || ctx.Err() != nil || newNotes(page) != "" {
+		if try == 3 || handled || ctx.Err() != nil || newNotes(page) != "" {
 			return err
 		}
 	}

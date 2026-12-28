@@ -44,10 +44,8 @@ func (c Catalog) Plans(r Request) []Plan {
 		return nil
 	}
 	rank := c.Matches[r.Video.ID]
-	if rank.Fingerprint != Version(Summary(r.Video), candidatesAt(c, r.Platforms, r.Video.Kind, r.Now)) {
-		return nil
-	}
-	return c.rankedPlans(r, rank.Matches)
+	matches, _ := rank.Visible(Summary(r.Video), candidatesAt(c, r.Platforms, r.Video.Kind, r.Now))
+	return c.rankedPlans(r, matches)
 }
 
 func (c Catalog) requiredPlan(r Request, id string) Plan {

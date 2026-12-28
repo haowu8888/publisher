@@ -28,7 +28,7 @@ func TestCampaignSelection(t *testing.T) {
 	if len(candidates) != 3 {
 		t.Fatalf("input candidates: %+v", candidates)
 	}
-	c.Matches[m.ID] = Ranking{Version(Summary(m), candidates), []Match{{"k", 99, "同题"}, {"b", 80, "开源"}, {"a", 100, "过期"}, {"n", 98, "未领任务"}, {"c", 60, "科普"}}}
+	c.Matches[m.ID] = Ranking{Fingerprint: Version(Summary(m), candidates), Matches: []Match{{"k", 99, "同题"}, {"b", 80, "开源"}, {"a", 100, "过期"}, {"n", 98, "未领任务"}, {"c", 60, "科普"}}}
 	plans := c.Plans(request)
 	if len(plans) != 2 || plans[0].Offer.ID != "b" || plans[1].Offer.ID != "c" {
 		t.Fatalf("plans=%+v", plans)
@@ -111,7 +111,7 @@ func TestArticleUsesArticleCampaigns(t *testing.T) {
 	if len(items) != 1 || items[0].ID != a.ID {
 		t.Fatalf("wrong candidates: %+v", items)
 	}
-	c.Matches[m.ID] = Ranking{Version(Summary(m), items), []Match{{a.ID, 85, "图文"}}}
+	c.Matches[m.ID] = Ranking{Fingerprint: Version(Summary(m), items), Matches: []Match{{a.ID, 85, "图文"}}}
 	plans := c.Plans(Request{Video: m, Platform: a.Platform, Platforms: ids, Now: now})
 	if len(plans) != 1 || plans[0].Offer.ID != a.ID || !slices.Equal(plans[0].Tags([]string{"科普"}), []string{"科普"}) {
 		t.Fatalf("article plans: %+v", plans)

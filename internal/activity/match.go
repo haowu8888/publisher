@@ -21,8 +21,9 @@ type Match struct {
 }
 
 type Ranking struct {
-	Fingerprint string  `json:"fingerprint"`
-	Matches     []Match `json:"matches"`
+	Fingerprint string                     `json:"fingerprint"`
+	Matches     []Match                    `json:"matches"`
+	Platforms   map[string]PlatformRanking `json:"platforms,omitempty"`
 }
 
 type Analyze func(context.Context, string, string, any) error
@@ -159,7 +160,7 @@ func (b Batch) merge(results []map[string]Ranking) map[string]Ranking {
 			matches = append(matches, r[v.ID].Matches...)
 		}
 		slices.SortStableFunc(matches, func(a, b Match) int { return b.Score - a.Score })
-		all[v.ID] = Ranking{Version(v, b.Items), matches}
+		all[v.ID] = (Ranking{Fingerprint: Version(v, b.Items), Matches: matches}).Split(v, b.Items)
 	}
 	return all
 }
@@ -199,10 +200,13 @@ func (b Batch) check(out answer) (map[string]Ranking, error) {
 			return nil, err
 		}
 		slices.SortStableFunc(r.Matches, func(a, b Match) int { return b.Score - a.Score })
-		result[r.Video] = Ranking{versions[r.Video], r.Matches}
+		result[r.Video] = Ranking{Fingerprint: versions[r.Video], Matches: r.Matches}
 	}
 	if len(result) != len(versions) {
 		return nil, errors.New("模型未返回所有视频的匹配结果")
+	}
+	for _, v := range b.Videos {
+		result[v.ID] = result[v.ID].Split(v, b.Items)
 	}
 	return result, nil
 }
