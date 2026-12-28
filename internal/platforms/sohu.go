@@ -297,6 +297,9 @@ func sohuPost(ctx context.Context, b *browser.Browser, j Job) error {
 			return err
 		}
 	}
+	if err := j.checkActivity(page, `#tiptap-editor .ProseMirror`); err != nil {
+		return err
+	}
 	if err := sohuStatement(page, m.Statement); err != nil {
 		return err
 	}

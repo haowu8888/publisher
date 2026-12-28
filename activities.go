@@ -44,7 +44,14 @@ func newActivities(path string, d *Data, r *radar.Radar) (*Activities, error) {
 }
 
 func (x *Activities) ids() []string {
-	return slices.Clone(x.data.store.Schedule().Platforms[store.KindVideo])
+	sc := x.data.store.Schedule()
+	ids := slices.Clone(sc.Platforms[store.KindVideo])
+	for _, id := range sc.Platforms[store.KindArticle] {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func (x *Activities) Info() ActivityInfo {
@@ -76,10 +83,14 @@ func (x *Activities) Info() ActivityInfo {
 			out.Entries = append(out.Entries, e)
 		}
 	}
-	items := activity.Candidates(c, ids)
+	sc := x.data.store.Schedule()
+	items := map[store.Kind][]activity.Campaign{}
+	for _, kind := range store.Kinds {
+		items[kind] = activity.CandidatesFor(c, sc.Platforms[kind], kind)
+	}
 	for _, v := range x.data.store.Materials() {
 		rank, ok := c.Matches[v.ID]
-		if ok && rank.Fingerprint == activity.Version(activity.Summary(v), items) {
+		if ok && rank.Fingerprint == activity.Version(activity.Summary(v), items[v.Kind]) {
 			out.Matches[v.ID] = slices.DeleteFunc(slices.Clone(rank.Matches), func(m activity.Match) bool { return c.Ignored[m.ID] })
 		}
 	}
@@ -113,10 +124,15 @@ func (x *Activities) Configure(p activity.Policy) error {
 
 func (x *Activities) Save(a activity.Campaign) error {
 	if !slices.Contains(x.ids(), a.Platform) {
-		return errors.New("请选择定时发布已勾选的视频平台")
+		return errors.New("请选择定时发布已勾选的平台")
 	}
 	if !platforms.TopicSupported(a.Platform) {
 		return errors.New("该平台暂无可验证的话题入口")
+	}
+	for _, kind := range a.Kinds {
+		if !platforms.TopicSupportedFor(a.Platform, kind) {
+			return errors.New("该平台尚不支持此素材类型的活动投稿")
+		}
 	}
 	a.Name = strings.TrimSpace(a.Name)
 	a.Topic = strings.Trim(strings.TrimSpace(a.Topic), "#")
@@ -150,7 +166,7 @@ func (x *Activities) Save(a activity.Campaign) error {
 			return c, errors.New("原活动已下架")
 		}
 		if at >= 0 && (next[at].Platform != a.Platform || next[at].Blocked != "") {
-			return c, errors.New("当前活动不符合视频参与条件")
+			return c, errors.New("当前活动不符合参与条件")
 		}
 		if a.Method == "link" {
 			if at < 0 || next[at].VideoURL() == "" || next[at].Topic != a.Topic {

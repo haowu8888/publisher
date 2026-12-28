@@ -10,14 +10,15 @@ const platformPreference = "activities.platform";
 let platform = localStorage.getItem(platformPreference) ?? "";
 let section = "catalog";
 const filters = new Map<string, { query: string; filter: string }>();
-const currentFilters = () => filters.get(platform) ?? { query: "", filter: "video" };
+const currentFilters = () => filters.get(platform) ?? { query: "", filter: "eligible" };
 const now = () => Date.now() / 1000;
 const active = (a: Campaign) => a.start <= now() && (!a.end || now() < a.end);
 const date = (s: number) => new Date(s * 1000).toLocaleDateString("zh-CN");
 const ignored = (a: Campaign) => !!data?.ignored?.[a.id];
 const configured = (a: Campaign) => !!data?.available?.[a.id];
 const automatic = (a: Campaign) => configured(a) && !!data?.policy.enabled && !a.original && !ignored(a) && a.remaining !== 0;
-const method = (a: Campaign) => a.blocked || a.ruleNote || ({claim:"先领任务",signup:"先报名",track:"平台自动统计",link:"官方投稿入口",topic:"指定话题",manual:"需核对规则"}[a.method] ?? "待确认");
+const method = (a: Campaign) => a.blocked || a.ruleNote || ({claim:"先领任务",signup:"先报名",track:"平台自动统计",link:"官方投稿入口",topic:"指定话题",manual:"需核对规则","channel-event":"发布页选择活动"}[a.method] ?? "待确认");
+const kinds = (a: Campaign) => a.kinds?.length ? a.kinds : ["video"] as const;
 export const campaignData = () => data;
 
 export async function loadActivities() {
@@ -35,7 +36,7 @@ export async function loadActivities() {
 function candidates(a: Campaign) {
   const d = data!;
   return state.materials.flatMap(m => {
-    if (m.kind !== "video" || m.published?.[a.platform]) return [];
+    if (!kinds(a).some(kind=>kind===m.kind) || m.published?.[a.platform]) return [];
     const match = d.matches[m.id]?.find(x => x.id === a.id);
     return match ? [{m, ...match}] : [];
   }).sort((a,b) => b.score - a.score);
@@ -46,7 +47,7 @@ function card(a: Campaign) {
   const soon = a.end && a.end - now() < 3 * 86400;
   const hidden = ignored(a);
   const badge = hidden ? "已隐藏" : a.original ? "需逐条核对原创" : automatic(a) ? "发布时可自动尝试参加" : method(a);
-  const details = [a.topic && "#" + a.topic, a.participants && a.participants.toLocaleString() + " 人参与",
+  const details = [kinds(a).map(kind=>kind==="article"?"图文":"视频").join(" / "),a.organizer && "发起方 " + a.organizer,a.topic && "#" + a.topic, a.participants && a.participants.toLocaleString() + " 人参与",
     a.remaining != null && "剩余 " + a.remaining, a.joined && "已参与", a.aspect,
     a.minSeconds && "至少 " + a.minSeconds + " 秒", a.maxSeconds && "至多 " + a.maxSeconds + " 秒", a.original && "仅原创"].filter(Boolean);
   return `<article class="ac-card">
@@ -55,23 +56,24 @@ function card(a: Campaign) {
     <div class="row"><span class="pill ${automatic(a) ? "ok" : ""}" title="${automatic(a)?"发布时按内容相关性排序，检查通过后参加其中一项。":"请查看活动要求"}">${esc(badge)}</span><small>${esc(a.reward)}</small></div>
     <small class="muted">${esc(details.join(" · "))}</small>
     ${a.rules ? `<details><summary>查看要求</summary><div class="ac-rules">${esc(a.rules)}</div></details>` : ""}
-    ${matches.length ? `<details><summary>可匹配 ${matches.length} 条视频</summary>
+    ${matches.length ? `<details><summary>匹配到 ${matches.length} 条素材</summary>
       ${matches.map(x=>`<div class="ac-match"><button class="link" data-open="${esc(x.m.id)}">${esc(x.m.title)}</button><small class="muted">${esc(x.reason)}</small></div>`).join("")}</details>` : ""}
     <div class="row ac-actions">
       ${a.link ? `<button class="link" data-rlink="${esc(a.link)}">官方详情 ↗</button>` : ""}
-      ${!hidden && !a.blocked && a.method !== "track" && supports(a.platform) ? `<button class="ghost sm" data-ac="edit" data-id="${esc(a.id)}">设置参加方式</button>` : ""}
+      ${!hidden && !a.blocked && !["track","channel-event"].includes(a.method) && supports(a.platform) ? `<button class="ghost sm" data-ac="edit" data-id="${esc(a.id)}">设置参加方式</button>` : ""}
       ${a.custom && !hidden ? `<button class="ghost sm danger" data-ac="remove" data-id="${esc(a.id)}">移除</button>` : ""}
       <button class="ghost sm" data-ac="${hidden ? "restore" : "ignore"}" data-id="${esc(a.id)}" title="${hidden ? "恢复显示和参与设置" : "隐藏此活动，后续发布跳过它"}">${hidden ? "恢复" : "不参加"}</button>
     </div></article>`;
 }
 
 export const supports = (id: string) => ["bilibili","douyin","kuaishou","xiaohongshu","weixin-channels","sohu","sohuhao","csdn","baijiahao","zhihu"].includes(id);
+export const supportsArticle = (id:string) => ["weixin-channels","sohu","sohuhao"].includes(id);
 
 function filtered(items: Campaign[]) {
   const { query, filter } = currentFilters();
   const list = items.filter(a=>filter==="hidden" ? ignored(a) : active(a) && !ignored(a))
     .filter(a=>!query || [a.name,a.topic,a.rules,a.reward].join(" ").toLowerCase().includes(query.toLowerCase()))
-    .filter(a=>filter==="hidden" || filter==="all" || (!a.blocked && (filter==="video" || filter==="auto" && automatic(a) || filter==="match" && candidates(a).length || filter==="soon" && a.end && a.end-now()<3*86400)));
+    .filter(a=>filter==="hidden" || filter==="all" || (!a.blocked && (filter==="eligible" || kinds(a).some(k=>k===filter) || filter==="auto" && automatic(a) || filter==="match" && candidates(a).length || filter==="soon" && a.end && a.end-now()<3*86400)));
   const ranked=list.map(a=>({a,score:candidates(a)[0]?.score ?? 0}));
   ranked.sort((x,y)=>y.score-x.score || Number(automatic(y.a))-Number(automatic(x.a)) || (x.a.end||Infinity)-(y.a.end||Infinity));
   return ranked.length ? ranked.map(({a})=>card(a)).join("") : '<p class="muted">暂无符合筛选的活动</p>';
@@ -79,7 +81,7 @@ function filtered(items: Campaign[]) {
 
 function tools(items: Campaign[]){
   const { query, filter } = currentFilters();
-  const opts = {video:"视频候选",match:"匹配素材",auto:"发布时可自动参加",soon:"三天内截止",all:"全部可见活动",hidden:`已隐藏（${items.filter(ignored).length}）`};
+  const opts = {eligible:"视频和图文候选",video:"视频活动",article:"图文活动",match:"匹配素材",auto:"发布时可自动参加",soon:"三天内截止",all:"全部可见活动",hidden:`已隐藏（${items.filter(ignored).length}）`};
   return `<div class="row ac-filter"><input type="search" id="ac-search" aria-label="搜索当前平台的活动" placeholder="搜索当前平台的活动、话题或奖励" value="${esc(query)}">
     <select id="ac-filter">${Object.entries(opts).map(([k,v])=>`<option value="${k}" ${filter===k?"selected":""}>${v}</option>`).join("")}</select></div>
     <div class="ac-grid" id="ac-grid">${filtered(items)}</div>`;
@@ -120,7 +122,7 @@ function platformTabs(sources: ActivityInfo["sources"]){
 
 function platformPanel(d: ActivityInfo) {
   const source = d.sources.find(s => s.platform === platform) ?? d.sources[0];
-  if (!source) return '<div class="empty"><strong>定时发布还没勾选视频平台</strong></div>';
+  if (!source) return '<div class="empty"><strong>定时发布还没勾选平台</strong></div>';
   platform = source.platform;
   const items = d.items.filter(a => a.platform === platform);
   const entries = d.entries.filter(e => e.platform === platform);
@@ -140,7 +142,7 @@ function platformStats(d: ActivityInfo, items: Campaign[], entries: ActivityInfo
   const campaignIDs = new Set(visible.map(a => a.id));
   return [
     ["进行中", visible.length],
-    ["已匹配视频", Object.values(d.matches).filter(matches => matches?.some(m => campaignIDs.has(m.id))).length],
+    ["已匹配素材", Object.values(d.matches).filter(matches => matches?.some(m => campaignIDs.has(m.id))).length],
     ["确认收录", entries.filter(e => e.status === "confirmed").length],
     ["三天内截止", visible.filter(a => a.end && a.end - now() < 3 * 86400).length],
   ];
@@ -209,14 +211,16 @@ export async function activityClick(el:HTMLButtonElement){
 
 export function activityField(m:Material){
   const d=data;
-  const list=d?.sources.filter(s=>supports(s.platform))??[];
+  const scheduled = state.schedule?.schedule.platforms[m.kind] ?? [];
+  const list=d?.sources.filter(s=>scheduled.includes(s.platform) && (m.kind==="article" ? supportsArticle(s.platform) : supports(s.platform)))??[];
+  if (!list.length) return "";
   const matches=d?.matches[m.id]??[];
   const summary=matches.length?`${matches.length} 个候选活动`:d?.matches[m.id]?"暂无符合条件的活动":d?.policy.enabled?"待匹配活动":"自动参与已关闭";
   return `<div class="field" id="material-activities"><label>活动参与</label><details class="ac-material"><summary>${summary} · ${Object.values(m.activities??{}).filter(x=>x&&x!=="off").length} 个平台已指定</summary>
     <small class="muted">自动模式匹配失败仍会正常发布。手动指定的活动未关联成功时停止提交。只调整该平台发布时的话题。</small>
     ${list.map(s=>{
       const pick=m.activities?.[s.platform]??"";
-      const available=d!.items.filter(a=>a.platform===s.platform&&active(a)&&!ignored(a)&&configured(a));
+      const available=d!.items.filter(a=>a.platform===s.platform&&kinds(a).some(k=>k===m.kind)&&active(a)&&!ignored(a)&&configured(a));
       const recommended=matches.filter(x=>d!.items.some(a=>a.platform===s.platform&&a.id===x.id));
       return `<div class="ac-choice"><span>${esc(s.name)}</span><select data-activity="${s.platform}"><option value="">跟随设置</option><option value="off" ${pick==="off"?"selected":""}>不参加</option>
         ${pick && pick!=="off" && !available.some(a=>a.id===pick)?`<option selected value="${esc(pick)}">${d!.ignored?.[pick]?"活动已隐藏，会跳过":"活动已不可用"}</option>`:""}

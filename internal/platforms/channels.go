@@ -29,7 +29,7 @@ func publishWeixinChannels(ctx context.Context, b *browser.Browser, j Job) error
 	if m.Kind == store.KindArticle {
 		return chImages(ctx, b, j)
 	}
-	page, err := openForm(ctx, b, "https://channels.weixin.qq.com/platform/post/create", j)
+	page, err := openForm(ctx, b, channelVideoForm, j)
 	if err != nil {
 		return err
 	}
@@ -76,7 +76,7 @@ func publishWeixinChannels(ctx context.Context, b *browser.Browser, j Job) error
 	if err != nil {
 		return err
 	}
-	if err := j.checkActivity(page, `.input-editor[contenteditable]`); err != nil {
+	if err := chApplyActivity(page, j); err != nil {
 		return err
 	}
 	if j.Mode == store.ModeReview {
@@ -92,7 +92,7 @@ func publishWeixinChannels(ctx context.Context, b *browser.Browser, j Job) error
 // picks background music for the pictures itself; that is left.
 func chImages(ctx context.Context, b *browser.Browser, j Job) error {
 	m := j.Material
-	page, err := openForm(ctx, b, "https://channels.weixin.qq.com/platform/post/finderNewLifeCreate", j)
+	page, err := openForm(ctx, b, channelArticleForm, j)
 	if err != nil {
 		return err
 	}
@@ -145,6 +145,9 @@ func chImages(ctx context.Context, b *browser.Browser, j Job) error {
 	}
 	j.Report("位置设为不显示")
 	if err := chNoLocation(ctx, page); err != nil {
+		return err
+	}
+	if err := chApplyActivity(page, j); err != nil {
 		return err
 	}
 	if j.Mode == store.ModeReview {

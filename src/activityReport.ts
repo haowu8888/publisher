@@ -48,7 +48,7 @@ function comparison(id:string,works:Work[],confirmed:Set<string>,exclude:Set<str
 
 export function activityWeek(st:WeekStats) {
   const start=Date.parse(st.from+"T00:00:00"),end=Date.parse(st.until+"T00:00:00")+day;
-  const entries=campaignData()?.entries.filter(e=>e.at*1000>=start&&e.at*1000<end)??[];
+  const entries=campaignData()?.entries.filter(e=>e.kind!=="article"&&e.at*1000>=start&&e.at*1000<end)??[];
   if(!entries.length)return "";
   const pending=entries.filter(e=>["submitted","review","linked"].includes(e.status)).length;
   const rows=st.platforms.flatMap(p=>{

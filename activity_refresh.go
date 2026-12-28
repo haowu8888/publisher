@@ -6,10 +6,13 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"publisher/internal/activity"
 	"publisher/internal/platforms"
+	"publisher/internal/schedule"
+	"publisher/internal/store"
 )
 
 func (x *Activities) setStage(s string) { x.mu.Lock(); defer x.mu.Unlock(); x.stage = s }
@@ -104,7 +107,13 @@ func (x *Activities) scan() error {
 		}
 		src := platforms.ActivitySource(id)
 		x.setStage("读取活动 · " + src.Name)
-		items, err := platforms.ReadActivities(ctx, x.data.browser, id)
+		var items []activity.Campaign
+		var err error
+		if id == "weixin-channels" {
+			items, err = platforms.ReadChannelActivities(ctx, x.data.browser, x.channelQueries())
+		} else {
+			items, err = platforms.ReadActivities(ctx, x.data.browser, id)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -117,6 +126,29 @@ func (x *Activities) scan() error {
 		}
 	}
 	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) { c.Updated = time.Now().Unix(); return c, nil })
+}
+
+func (x *Activities) channelQueries() map[store.Kind][]string {
+	sc := x.data.store.Schedule()
+	result := map[store.Kind][]string{}
+	pending := schedule.Pending(x.data.store, sc)
+	for _, kind := range store.Kinds {
+		if !slices.Contains(sc.Platforms[kind], "weixin-channels") {
+			continue
+		}
+		tags := []string{"AI", "人工智能"}
+		at := slices.IndexFunc(pending, func(m store.Material) bool { return m.Kind == kind })
+		if at >= 0 {
+			for _, tag := range pending[at].Tags {
+				tag = strings.TrimSpace(tag)
+				if tag != "" && !slices.ContainsFunc(tags, func(v string) bool { return strings.EqualFold(v, tag) }) {
+					tags = append(tags, tag)
+				}
+			}
+		}
+		result[kind] = tags
+	}
+	return result
 }
 
 func (x *Activities) merge(src activity.Source, items []activity.Campaign) error {

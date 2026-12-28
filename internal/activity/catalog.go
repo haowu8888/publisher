@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"publisher/internal/fileutil"
+	"publisher/internal/store"
 )
 
 const (
@@ -22,30 +23,41 @@ const (
 )
 
 type Campaign struct {
-	ID           string `json:"id"`
-	Platform     string `json:"platform"`
-	Name         string `json:"name"`
-	Topic        string `json:"topic"`
-	Method       string `json:"method"`
-	Rules        string `json:"rules"`
-	Reward       string `json:"reward"`
-	Link         string `json:"link"`
-	PublishURL   string `json:"publishURL,omitempty"`
-	Start        int64  `json:"start"`
-	End          int64  `json:"end"`
-	OpenEnded    bool   `json:"openEnded,omitempty"`
-	OfficialOpen bool   `json:"officialOpen,omitempty"`
-	Participants int64  `json:"participants"`
-	Remaining    *int   `json:"remaining,omitempty"`
-	Joined       bool   `json:"joined"`
-	Blocked      string `json:"blocked"`
-	RuleNote     string `json:"ruleNote,omitempty"`
-	RulesChecked bool   `json:"rulesChecked,omitempty"`
-	Custom       bool   `json:"custom"`
-	MinSeconds   int    `json:"minSeconds"`
-	MaxSeconds   int    `json:"maxSeconds"`
-	Aspect       string `json:"aspect"`
-	Original     bool   `json:"original"`
+	ID           string       `json:"id"`
+	Platform     string       `json:"platform"`
+	Name         string       `json:"name"`
+	Topic        string       `json:"topic"`
+	Method       string       `json:"method"`
+	Rules        string       `json:"rules"`
+	Reward       string       `json:"reward"`
+	Link         string       `json:"link"`
+	PublishURL   string       `json:"publishURL,omitempty"`
+	Start        int64        `json:"start"`
+	End          int64        `json:"end"`
+	OpenEnded    bool         `json:"openEnded,omitempty"`
+	OfficialOpen bool         `json:"officialOpen,omitempty"`
+	Participants int64        `json:"participants"`
+	Remaining    *int         `json:"remaining,omitempty"`
+	Joined       bool         `json:"joined"`
+	Blocked      string       `json:"blocked"`
+	RuleNote     string       `json:"ruleNote,omitempty"`
+	RulesChecked bool         `json:"rulesChecked,omitempty"`
+	Custom       bool         `json:"custom"`
+	MinSeconds   int          `json:"minSeconds"`
+	MaxSeconds   int          `json:"maxSeconds"`
+	Aspect       string       `json:"aspect"`
+	Original     bool         `json:"original"`
+	Kinds        []store.Kind `json:"kinds,omitempty"`
+	Organizer    string       `json:"organizer,omitempty"`
+}
+
+const ChannelEvent = "channel-event"
+
+func (a Campaign) Accepts(kind store.Kind) bool {
+	if len(a.Kinds) == 0 {
+		return kind == store.KindVideo
+	}
+	return slices.Contains(a.Kinds, kind)
 }
 
 type Source struct {
@@ -62,16 +74,17 @@ type Policy struct {
 }
 
 type Entry struct {
-	Topic    string `json:"topic"`
-	Task     string `json:"task"`
-	Material string `json:"material"`
-	Title    string `json:"title"`
-	Platform string `json:"platform"`
-	Campaign string `json:"campaign"`
-	Name     string `json:"name"`
-	Status   string `json:"status"`
-	Note     string `json:"note"`
-	At       int64  `json:"at"`
+	Kind     store.Kind `json:"kind,omitempty"`
+	Topic    string     `json:"topic"`
+	Task     string     `json:"task"`
+	Material string     `json:"material"`
+	Title    string     `json:"title"`
+	Platform string     `json:"platform"`
+	Campaign string     `json:"campaign"`
+	Name     string     `json:"name"`
+	Status   string     `json:"status"`
+	Note     string     `json:"note"`
+	At       int64      `json:"at"`
 }
 
 type Catalog struct {
@@ -159,6 +172,11 @@ func (c Campaign) Check() error {
 	}
 	if !slices.Contains([]string{"", "横屏", "竖屏", "方形"}, c.Aspect) {
 		return errors.New("画幅无效")
+	}
+	for _, kind := range c.Kinds {
+		if !slices.Contains(store.Kinds, kind) {
+			return errors.New("活动素材类型无效")
+		}
 	}
 	return nil
 }

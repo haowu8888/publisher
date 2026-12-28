@@ -85,6 +85,8 @@ export interface Campaign {
   maxSeconds: number;
   aspect: string;
   original: boolean;
+  kinds?: Kind[];
+  organizer?: string;
 }
 
 export interface Config {
@@ -105,6 +107,7 @@ export interface Digest {
 }
 
 export interface Entry {
+  kind?: Kind;
   topic: string;
   task: string;
   material: string;

@@ -25,7 +25,7 @@ type delivery struct {
 }
 
 func (q *Queue) post(ctx context.Context, t store.Task, d delivery) (string, error) {
-	if q.campaigns == nil || d.job.Material.Kind != store.KindVideo {
+	if q.campaigns == nil {
 		return d.note, d.target.Publish(ctx, q.browser, d.job)
 	}
 	plans := q.campaigns.Plans(ctx, t)
@@ -82,6 +82,7 @@ func (q *Queue) prepareActivity(ctx context.Context, target *platforms.Platform,
 func (q *Queue) activityResult(t store.Task, d delivery, plan activity.Plan, err error) (string, error) {
 	e := outcome(t, plan, err)
 	e.Title = d.job.Material.Title
+	e.Kind = d.job.Material.Kind
 	if saveErr := q.campaigns.Log(e); saveErr != nil {
 		log.Println("activity history:", saveErr)
 		// A failed log write cannot make an already published task retryable.
@@ -92,6 +93,7 @@ func (q *Queue) activityResult(t store.Task, d delivery, plan activity.Plan, err
 
 func outcome(t store.Task, p activity.Plan, err error) activity.Entry {
 	e := activity.Entry{Task: t.ID, Material: t.MaterialID, Platform: t.Platform, Campaign: p.Offer.ID, Name: p.Offer.Name, At: time.Now().Unix()}
+	e.Kind = t.Kind
 	e.Topic = p.Offer.Topic
 	switch {
 	case err != nil:
@@ -102,6 +104,9 @@ func outcome(t store.Task, p activity.Plan, err error) activity.Entry {
 		e.Status, e.Note = "review", "等待人工提交"
 	case p.Selected:
 		e.Status, e.Note = "submitted", "已带活动话题，待平台确认"
+		if p.Offer.Method == activity.ChannelEvent {
+			e.Note = "发布时已选择活动，待平台确认"
+		}
 	default:
 		e.Status, e.Note = "skipped", "未核实活动关联"
 	}

@@ -13,21 +13,23 @@ import (
 
 	"publisher/internal/activity"
 	"publisher/internal/radar"
+	"publisher/internal/schedule"
 	"publisher/internal/store"
 )
 
 func (x *Activities) pending(c activity.Catalog, only string) []activity.Video {
-	items := activity.Candidates(c, x.ids())
-	if len(items) == 0 {
-		return nil
+	sc := x.data.store.Schedule()
+	byKind := map[store.Kind][]activity.Campaign{}
+	for _, kind := range store.Kinds {
+		byKind[kind] = activity.CandidatesFor(c, sc.Platforms[kind], kind)
 	}
 	var pending []activity.Video
 	for _, m := range x.data.store.Materials() {
-		if m.Kind != store.KindVideo || only != "" && m.ID != only || only == "" && !m.ScheduledAt.IsZero() {
+		if len(byKind[m.Kind]) == 0 || only != "" && m.ID != only || only == "" && !m.ScheduledAt.IsZero() {
 			continue
 		}
 		v := activity.Summary(m)
-		if only != "" || c.Matches[v.ID].Fingerprint != activity.Version(v, items) {
+		if only != "" || c.Matches[v.ID].Fingerprint != activity.Version(v, byKind[m.Kind]) {
 			pending = append(pending, v)
 		}
 	}
@@ -36,7 +38,6 @@ func (x *Activities) pending(c activity.Catalog, only string) []activity.Video {
 
 func (x *Activities) analyze(only string) error {
 	c := x.catalog.Read()
-	items := activity.Candidates(c, x.ids())
 	pending := x.pending(c, only)
 	if len(pending) == 0 {
 		return nil
@@ -45,13 +46,25 @@ func (x *Activities) analyze(only string) error {
 	if model == nil {
 		return errors.New("未配置选题打分模型，可手动选择活动")
 	}
-	ask := radar.NewAsker(*model)
+	ask := activity.Analyze(radar.NewAsker(*model))
+	sc := x.data.store.Schedule()
+	for _, kind := range store.Kinds {
+		videos := slices.DeleteFunc(slices.Clone(pending), func(v activity.Video) bool { return v.Kind != kind })
+		items := activity.CandidatesFor(c, sc.Platforms[kind], kind)
+		if err := x.analyzeKind(ask, kind, activity.Batch{Items: items, Videos: videos}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (x *Activities) analyzeKind(ask activity.Analyze, kind store.Kind, job activity.Batch) error {
 	const batchSize = 10
 	done := 0
-	for batch := range slices.Chunk(pending, batchSize) {
+	for batch := range slices.Chunk(job.Videos, batchSize) {
 		done += len(batch)
-		x.setStage(fmt.Sprintf("AI 匹配视频 · %d / %d", done, len(pending)))
-		result, err := activity.Assess(context.Background(), activity.Analyze(ask), activity.Batch{Items: items, Videos: batch})
+		x.setStage(fmt.Sprintf("AI 匹配%s · %d / %d", schedule.KindName(kind), done, len(job.Videos)))
+		result, err := activity.Assess(context.Background(), ask, activity.Batch{Items: job.Items, Videos: batch})
 		if err != nil {
 			return err
 		}
@@ -79,12 +92,12 @@ func (q activityQueue) Plans(ctx context.Context, t store.Task) []activity.Plan 
 		return []activity.Plan{{Required: true, Note: err.Error()}}
 	}
 	c := x.catalog.Read()
-	ids := x.ids()
+	ids := x.data.store.Schedule().Platforms[m.Kind]
 	if !slices.Contains(ids, t.Platform) && m.Activities[t.Platform] == "" {
 		return nil
 	}
 	if c.Policy.Enabled && m.Activities[t.Platform] == "" {
-		if !slices.ContainsFunc(activity.Candidates(c, ids), func(a activity.Campaign) bool { return a.Platform == t.Platform }) {
+		if !slices.ContainsFunc(activity.CandidatesFor(c, ids, m.Kind), func(a activity.Campaign) bool { return a.Platform == t.Platform }) {
 			return nil
 		}
 		if err := x.ensureMatch(ctx, m, c); err != nil {
@@ -96,7 +109,7 @@ func (q activityQueue) Plans(ctx context.Context, t store.Task) []activity.Plan 
 	plans := c.Plans(r)
 	for i := range plans {
 		p := &plans[i]
-		if p.Note == "" {
+		if p.Note == "" && m.Kind == store.KindVideo {
 			if err := mediaCheck(ctx, m.VideoPath, p.Offer); err != nil {
 				p.Note = err.Error()
 			}
@@ -107,7 +120,7 @@ func (q activityQueue) Plans(ctx context.Context, t store.Task) []activity.Plan 
 
 func (x *Activities) ensureMatch(ctx context.Context, m store.Material, c activity.Catalog) error {
 	v := activity.Summary(m)
-	items := activity.Candidates(c, x.ids())
+	items := activity.CandidatesFor(c, x.data.store.Schedule().Platforms[m.Kind], m.Kind)
 	if len(items) == 0 || c.Matches[m.ID].Fingerprint == activity.Version(v, items) {
 		return nil
 	}

@@ -200,7 +200,7 @@ function renderEditor(m: Material) {
         : ""
     }
     ${collectionField(m, plats)}
-    ${isVideo ? activityField(m) : ""}
+    ${activityField(m)}
     <div class="field">
       <label>${isVideo ? "视频文件" : "文章文件"}</label>
       <div class="row"><span class="path">${esc((isVideo ? m.videoPath : m.articlePath) ?? "")}</span>

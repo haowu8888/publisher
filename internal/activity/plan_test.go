@@ -94,3 +94,24 @@ func TestOpenEndedCampaigns(t *testing.T) {
 		t.Fatal("ambiguous deadline accepted")
 	}
 }
+
+func TestArticleUsesArticleCampaigns(t *testing.T) {
+	now := time.Now()
+	a := Campaign{ID: "article", Platform: "weixin-channels", Name: "科普图文", Method: ChannelEvent,
+		OfficialOpen: true, OpenEnded: true, Kinds: []store.Kind{store.KindArticle}}
+	v := Campaign{ID: "video", Platform: a.Platform, Name: "视频", Method: ChannelEvent,
+		OfficialOpen: true, OpenEnded: true}
+	c := Catalog{Items: []Campaign{a, v}, Policy: Policy{Enabled: true}, Matches: map[string]Ranking{},
+		Sources: map[string]Source{a.Platform: {Checked: now.Unix()}}}
+	m := store.Material{ID: "test", Kind: store.KindArticle, Title: "科普", Body: "文章正文"}
+	ids := []string{a.Platform}
+	items := CandidatesFor(c, ids, m.Kind)
+	if len(items) != 1 || items[0].ID != a.ID {
+		t.Fatalf("wrong candidates: %+v", items)
+	}
+	c.Matches[m.ID] = Ranking{Version(Summary(m), items), []Match{{a.ID, 85, "图文"}}}
+	plans := c.Plans(Request{Video: m, Platform: a.Platform, Platforms: ids, Now: now})
+	if len(plans) != 1 || plans[0].Offer.ID != a.ID || !slices.Equal(plans[0].Tags([]string{"科普"}), []string{"科普"}) {
+		t.Fatalf("article plans: %+v", plans)
+	}
+}

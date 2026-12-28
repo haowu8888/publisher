@@ -1,7 +1,7 @@
 import { Activities, type Campaign, type ActivityInfo, type Policy } from "./mygo";
 import { toast } from "./state";
 import { esc } from "./util";
-import { loadActivities, supports } from "./activity";
+import { loadActivities, supports, supportsArticle } from "./activity";
 
 function dialog(title:string, html:string, save:(form:FormData)=>Promise<void>){
   const dlg=document.createElement("dialog");
@@ -48,12 +48,16 @@ function deadline(s?:number){
 export function campaignDialog(d:ActivityInfo,a?:Campaign,platform=""){
  const target=a?.platform || platform;
  const sources=d.sources.filter(s=>supports(s.platform)&&(!target||s.platform===target));
- if(!sources.length)return toast("请先在定时发布中勾选支持话题关联的视频平台",true);
+ if(!sources.length)return toast("请先在定时发布中勾选支持话题关联的平台",true);
  const actions={...(a?.publishURL?{link:"从官方视频投稿入口关联"}:{}),topic:"带指定话题（含已自行报名）",claim:"领取免费任务后带话题",signup:"免费报名后带话题"};
  dialog("设置活动参加方式",`
     <small class="muted">先看官方详情，填好话题、截止时间和投稿要求。保存后供后续视频发布时使用，参与结果在「参与记录」里查看。</small>
     <div class="row"><label>平台<select name="platform">${sources.map(s=>`<option value="${s.platform}" ${s.platform===(a?.platform??platform)?"selected":""}>${esc(s.name)}</option>`).join("")}</select></label>
     <label>参与方式<select name="method">${Object.entries(actions).map(([k,v])=>`<option value="${k}" ${a?.method===k?"selected":""}>${v}</option>`).join("")}</select></label></div>
+    <label>素材类型<select name="kind">
+      <option value="video" ${a?.kinds?.includes("article")?"":"selected"}>视频</option>
+      ${target&&supportsArticle(target)?`<option value="article" ${a?.kinds?.includes("article")?"selected":""}>图文</option>`:""}
+    </select></label>
     <label>活动名称<input required name="name" value="${esc(a?.name??"")}" maxlength="128"></label>
     <label>官方活动详情链接<input name="link" type="url" value="${esc(a?.link??"")}" placeholder="https://"></label>
     <div class="row"><label>指定话题<input required name="topic" value="${esc(a?.topic??"")}" placeholder="不含 #"></label>
@@ -70,6 +74,6 @@ export function campaignDialog(d:ActivityInfo,a?:Campaign,platform=""){
      const val=(k:string)=>String(f.get(k)??"");
      await Activities.save({id:a?.id??"",platform:val("platform"),name:val("name"),topic:val("topic"),link:val("link"),rules:val("rules"),reward:val("reward"),
        minSeconds:Number(f.get("min")),maxSeconds:Number(f.get("max")),aspect:val("aspect"),original:f.has("original"),method:val("method"),custom:true,
-       start:a?.start??0,openEnded:f.has("openEnded"),end:f.has("openEnded")?0:new Date(val("end")).getTime()/1000,blocked:"",participants:a?.participants??0,joined:a?.joined??false,remaining:a?.remaining});
+       start:a?.start??0,kinds:[val("kind")==="article"?"article":"video"],openEnded:f.has("openEnded"),end:f.has("openEnded")?0:new Date(val("end")).getTime()/1000,blocked:"",participants:a?.participants??0,joined:a?.joined??false,remaining:a?.remaining});
    });
 }

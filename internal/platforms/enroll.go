@@ -65,6 +65,13 @@ func TopicSupported(platform string) bool {
 	return false
 }
 
+func TopicSupportedFor(platform string, kind store.Kind) bool {
+	if kind == store.KindArticle {
+		return platform == "weixin-channels" || platform == "sohuhao" || platform == "sohu"
+	}
+	return kind == store.KindVideo && TopicSupported(platform)
+}
+
 func EnrollmentURL(a activity.Campaign) bool {
 	if !activity.ValidURL(a.Link) {
 		return false
@@ -118,7 +125,7 @@ func (j Job) checkActivity(page *rod.Page, selector string) error {
 
 const checkTopicJS = `(selector,tag)=>{
  const clean=s=>s.replace(/[\u200b#]/g,"").trim();
- const nodes=[...document.querySelectorAll(selector)].filter(x=>x.getClientRects().length);
+ const nodes=[document,` + chRoot + `].filter(Boolean).flatMap(root=>[...root.querySelectorAll(selector)]).filter(x=>x.getClientRects().length);
  return nodes.some(el=>[el,...el.querySelectorAll("span,a,[contenteditable=false]")].some(x=>
   clean(x.textContent)===tag));
 }`

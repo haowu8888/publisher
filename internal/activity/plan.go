@@ -30,7 +30,7 @@ type Request struct {
 }
 
 func (c Catalog) Plans(r Request) []Plan {
-	if r.Video.Kind != store.KindVideo {
+	if !slices.Contains(store.Kinds, r.Video.Kind) {
 		return nil
 	}
 	choice := r.Video.Activities[r.Platform]
@@ -44,7 +44,7 @@ func (c Catalog) Plans(r Request) []Plan {
 		return nil
 	}
 	rank := c.Matches[r.Video.ID]
-	if rank.Fingerprint != Version(Summary(r.Video), candidatesAt(c, r.Platforms, r.Now.Unix())) {
+	if rank.Fingerprint != Version(Summary(r.Video), candidatesAt(c, r.Platforms, r.Video.Kind, r.Now)) {
 		return nil
 	}
 	return c.rankedPlans(r, rank.Matches)
@@ -79,6 +79,9 @@ func (c Catalog) rankedPlans(r Request, matches []Match) []Plan {
 }
 
 func (c Catalog) issue(a Campaign, r Request) string {
+	if !a.Accepts(r.Video.Kind) {
+		return "活动不接受这个素材类型"
+	}
 	if !slices.Contains(r.Platforms, a.Platform) {
 		return "定时发布未勾选该平台"
 	}
@@ -113,7 +116,7 @@ func (c Catalog) Availability(a Campaign, now time.Time) string {
 	if a.End == 0 && !a.OpenEnded {
 		return "截止日期待核实"
 	}
-	if a.Topic == "" || !topicName.MatchString(a.Topic) {
+	if a.Method != ChannelEvent && (a.Topic == "" || !topicName.MatchString(a.Topic)) {
 		return "未确认指定话题"
 	}
 	if a.Method == "link" && a.VideoURL() == "" {
@@ -133,6 +136,12 @@ func (c Catalog) automaticIssue(a Campaign, now time.Time) string {
 	if src.Error != "" || now.Sub(time.Unix(src.Checked, 0)) > Day {
 		return "活动信息待刷新"
 	}
+	if a.Platform == "weixin-channels" && a.Method == ChannelEvent && a.OfficialOpen {
+		return ""
+	}
+	if a.Platform == "sohuhao" && a.Method == "topic" && a.RulesChecked {
+		return ""
+	}
 	if a.Platform == "baijiahao" && a.Method == "topic" {
 		if !a.RulesChecked {
 			return "等待读取官方投稿规则"
@@ -149,6 +158,9 @@ func (c Catalog) automaticIssue(a Campaign, now time.Time) string {
 }
 
 func (p Plan) Tags(tags []string) []string {
+	if p.Offer.Method == ChannelEvent {
+		return slices.Clone(tags)
+	}
 	out := p.Offer.RequiredTopics()
 	for _, tag := range tags {
 		if !slices.ContainsFunc(out, func(t string) bool { return strings.EqualFold(strings.Trim(tag, "#"), t) }) {

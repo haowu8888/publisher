@@ -175,6 +175,9 @@ func shArticle(ctx context.Context, b *browser.Browser, j Job) error {
 	if err := shStatement(page, m.Statement); err != nil {
 		return err
 	}
+	if err := j.checkActivity(page, `.select-topic .el-tag`); err != nil {
+		return err
+	}
 	note := ""
 	if len(notes) > 0 {
 		note = "（" + strings.Join(notes, "；") + "）"

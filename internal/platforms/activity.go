@@ -29,7 +29,7 @@ var campaignPages = map[string]activityPage{
 	"csdn":            {"https://mp.csdn.net/", "", "创作活动，以征文为主"},
 	"yidian":          {"https://mp.yidianzixun.com/#/Home", "", "首页创作打卡任务"},
 	"dayu":            {"https://mp.dayu.com/dashboard/collect", "", "活动约稿"},
-	"weixin-channels": {"https://channels.weixin.qq.com/platform/activity/index", "", "当前入口用于发起活动，可手动添加投稿话题"},
+	"weixin-channels": {channelVideoForm, "", "从视频和图文发布页的「活动」搜索读取，发布时选择对应活动"},
 	"sohu":            {"https://tv.sohu.com/s/center/index.html#/", "", "创作中心未提供活动列表，可添加指定话题"},
 	"youtube":         {"https://studio.youtube.com/", "", "手动查看 Studio 中的定向邀请"},
 }
@@ -41,14 +41,14 @@ func ActivitySource(id string) activity.Source {
 	}
 	s, ok := campaignPages[id]
 	if !ok {
-		s = activityPage{url: p.HomeURL, note: "当前支持手动登记活动"}
+		s = activityPage{url: p.HomeURL, note: "暂未接入活动列表"}
 	}
 	return activity.Source{Platform: id, Name: p.Name, URL: s.url, Note: s.note}
 }
 
 func ScansActivities(id string) bool {
 	_, ok := campaignPages[id]
-	return ok && id != "weixin-channels" && id != "sohu" && id != "youtube"
+	return ok && id != "sohu" && id != "youtube"
 }
 
 func ReadActivities(ctx context.Context, b *browser.Browser, id string) ([]activity.Campaign, error) {
