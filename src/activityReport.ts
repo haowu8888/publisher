@@ -25,7 +25,7 @@ export function activityHints(t:TopicView){
   const relevant=hints(t);
   if(!relevant.length)return "";
   const names=[...new Set(relevant.map(a=>platformName(a.platform)))];
-  return `<button class="link" data-ac="go" title="${esc(relevant.map(a=>a.name).join("、"))}">相关活动 · ${esc(names.join("、"))}（${relevant.length}）</button>`;
+  return `<button class="link" data-ac="go" data-id="${esc(relevant[0]!.platform)}" title="${esc(relevant.map(a=>a.name).join("、"))}">相关活动 · ${esc(names.join("、"))}（${relevant.length}）</button>`;
 }
 
 type Pair = { mark: string; yes: number[]; other: number[] };
