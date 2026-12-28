@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -142,10 +143,30 @@ func Assess(ctx context.Context, ask Analyze, job Batch) (map[string]Ranking, er
 		})
 	}
 	work.Wait()
-	if err := errors.Join(failures...); err != nil {
+	failedPlatforms := map[string]bool{}
+	for i, err := range failures {
+		if err != nil {
+			failedPlatforms[groups[i][0].Platform] = true
+		}
+	}
+	if len(failedPlatforms) == 0 {
+		return job.merge(results), nil
+	}
+	// Preserve rankings for platforms whose chunks all succeeded.
+	var okResults []map[string]Ranking
+	var okItems []Campaign
+	for i, g := range groups {
+		if !failedPlatforms[g[0].Platform] {
+			okResults = append(okResults, results[i])
+			okItems = append(okItems, g...)
+		}
+	}
+	err := errors.Join(failures...)
+	if len(okResults) == 0 {
 		return nil, err
 	}
-	return job.merge(results), nil
+	partial := Batch{Items: okItems, Videos: job.Videos}
+	return partial.merge(okResults), err
 }
 
 func campaignGroups(items []Campaign) [][]Campaign {
@@ -193,7 +214,21 @@ func assessGroup(ctx context.Context, ask Analyze, job Batch) (map[string]Rankin
 		return nil, err
 	}
 	var out answer
-	if err = ask(ctx, prompt, string(input), &out); err != nil {
+	for attempt := range 2 {
+		out = answer{}
+		err = ask(ctx, prompt, string(input), &out)
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+		if attempt == 0 {
+			select {
+			case <-time.After(time.Second):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	return job.check(out)
@@ -211,14 +246,16 @@ func (b Batch) check(out answer) (map[string]Ranking, error) {
 	}
 	result := map[string]Ranking{}
 	for _, r := range out.Results {
-		if versions[r.Video] == "" || result[r.Video].Fingerprint != "" || r.Matches == nil {
-			return nil, errors.New("模型返回重复、缺失或未知素材")
+		if versions[r.Video] == "" {
+			log.Printf("activity match: ignoring unknown material %q", r.Video)
+			continue
 		}
-		if err := b.validate(r.Matches); err != nil {
-			return nil, err
+		if result[r.Video].Fingerprint != "" {
+			continue
 		}
-		slices.SortStableFunc(r.Matches, func(a, b Match) int { return b.Score - a.Score })
-		result[r.Video] = Ranking{Fingerprint: versions[r.Video], Matches: r.Matches}
+		matches := b.sanitize(r.Matches)
+		slices.SortStableFunc(matches, func(a, b Match) int { return b.Score - a.Score })
+		result[r.Video] = Ranking{Fingerprint: versions[r.Video], Matches: matches}
 	}
 	if len(result) != len(versions) {
 		return nil, errors.New("模型未返回所有视频的匹配结果")
@@ -229,13 +266,24 @@ func (b Batch) check(out answer) (map[string]Ranking, error) {
 	return result, nil
 }
 
-func (b Batch) validate(matches []Match) error {
+func (b Batch) sanitize(matches []Match) []Match {
+	valid := make(map[string]bool, len(b.Items))
+	for _, a := range b.Items {
+		valid[a.ID] = true
+	}
 	seen := map[string]bool{}
+	out := make([]Match, 0, len(matches))
 	for _, m := range matches {
-		if seen[m.ID] || m.Score < 0 || m.Score > 100 || !slices.ContainsFunc(b.Items, func(a Campaign) bool { return a.ID == m.ID }) {
-			return fmt.Errorf("活动匹配结果无效：%s", m.ID)
+		if !valid[m.ID] {
+			log.Printf("activity match: ignoring unknown campaign %q", m.ID)
+			continue
+		}
+		if seen[m.ID] {
+			continue
 		}
 		seen[m.ID] = true
+		m.Score = min(max(m.Score, 0), 100)
+		out = append(out, m)
 	}
-	return nil
+	return out
 }

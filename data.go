@@ -461,13 +461,16 @@ func (d *Data) start() (context.Context, context.CancelFunc, chan struct{}, bool
 // startBrowser claims exclusive background access to the shared browser for
 // non-stats work (such as scanning activities) without marking stats as running.
 // yieldToTasks still cancels and waits for it before publish tasks start.
-func (d *Data) startBrowser() (context.Context, func(), bool) {
+func (d *Data) startBrowser(parent context.Context) (context.Context, func(), bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.bgBusy || d.running {
 		return nil, nil, false
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
 	d.bgBusy, d.cancel, d.done = true, cancel, done
 	release := func() {

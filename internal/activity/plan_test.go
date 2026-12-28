@@ -68,12 +68,59 @@ func TestRequiredCampaign(t *testing.T) {
 }
 
 func TestActivityModelIgnoresUnknownCampaigns(t *testing.T) {
-	b := Batch{Videos: []Video{{ID: "v"}}, Items: []Campaign{{ID: "x"}}}
+	b := Batch{Videos: []Video{{ID: "v"}, {ID: "v2"}}, Items: []Campaign{{ID: "x", Platform: "douyin"}}}
 	answer := func(ctx context.Context, system, input string, out any) error {
-		return json.Unmarshal([]byte(`{"results":[{"video":"v","matches":[{"id":"invented","score":99,"reason":"bad"}]}]}`), out)
+		return json.Unmarshal([]byte(`{"results":[{"video":"v","matches":[{"id":"invented","score":99,"reason":"bad"},{"id":"x","score":120,"reason":"ok"},{"id":"x","score":50,"reason":"dup"}]},{"video":"v2","matches":null}]}`), out)
 	}
-	if _, err := Assess(context.Background(), answer, b); err == nil {
-		t.Fatal("invented activity accepted")
+	res, err := Assess(context.Background(), answer, b)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(res["v"].Matches) != 1 || res["v"].Matches[0].ID != "x" || res["v"].Matches[0].Score != 100 {
+		t.Fatalf("sanitized v matches=%+v", res["v"].Matches)
+	}
+	if len(res["v2"].Matches) != 0 {
+		t.Fatalf("null matches should become empty slice, got %+v", res["v2"].Matches)
+	}
+}
+
+func TestAssessPartialFailurePreservesOtherPlatform(t *testing.T) {
+	job := Batch{Videos: []Video{{ID: "v", Kind: store.KindVideo}}, Items: []Campaign{
+		{ID: "x1", Platform: "xiaohongshu"}, {ID: "w1", Platform: "weixin-channels"},
+	}}
+	ask := func(ctx context.Context, system, input string, out any) error {
+		var payload struct{ Campaigns []struct{ ID, Platform string } }
+		if err := json.Unmarshal([]byte(input), &payload); err != nil {
+			return err
+		}
+		if payload.Campaigns[0].Platform == "xiaohongshu" {
+			return errors.New("rate limit")
+		}
+		row := `{"results":[{"video":"v","matches":[{"id":"w1","score":85,"reason":"适合"}]}]}`
+		return json.Unmarshal([]byte(row), out)
+	}
+	results, err := Assess(context.Background(), ask, job)
+	if err == nil {
+		t.Fatal("expected partial failure error")
+	}
+	if len(results["v"].Platforms) != 1 || len(results["v"].Platforms["weixin-channels"].Matches) != 1 {
+		t.Fatalf("expected weixin-channels ranking preserved on partial failure, got %+v", results)
+	}
+}
+
+func TestAssessRetriesTransientError(t *testing.T) {
+	b := Batch{Videos: []Video{{ID: "v"}}, Items: []Campaign{{ID: "x", Platform: "douyin"}}}
+	calls := 0
+	ask := func(ctx context.Context, system, input string, out any) error {
+		calls++
+		if calls == 1 {
+			return errors.New("temporary timeout")
+		}
+		return json.Unmarshal([]byte(`{"results":[{"video":"v","matches":[{"id":"x","score":75,"reason":"匹配"}]}]}`), out)
+	}
+	res, err := Assess(context.Background(), ask, b)
+	if err != nil || calls != 2 || len(res["v"].Matches) != 1 {
+		t.Fatalf("calls=%d res=%+v err=%v", calls, res, err)
 	}
 }
 

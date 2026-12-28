@@ -18,9 +18,13 @@ import (
 	"publisher/internal/store"
 )
 
-type matchScope struct{ material, platform string }
+type matchScope struct {
+	material string
+	platform string
+	recheck  bool
+}
 
-func (s matchScope) force() bool { return s.material != "" || s.platform != "" }
+func (s matchScope) force() bool { return s.material != "" || s.recheck }
 
 func (s matchScope) filters(ids []string) []string {
 	if s.platform == "" {
@@ -55,11 +59,11 @@ func (x *Activities) pending(c activity.Catalog, scope matchScope) []activity.Vi
 	return pending
 }
 
-func (x *Activities) analyze(scope matchScope) error {
+func (x *Activities) analyze(ctx context.Context, scope matchScope) error {
 	c := x.catalog.Read()
 	pending := x.pending(c, scope)
 	if len(pending) == 0 {
-		if scope.platform != "" {
+		if scope.platform != "" && !x.hasPlatformWork(c, scope) {
 			return fmt.Errorf("%s 暂无可匹配活动或待发素材", platforms.ActivitySource(scope.platform).Name)
 		}
 		return nil
@@ -70,15 +74,36 @@ func (x *Activities) analyze(scope matchScope) error {
 	}
 	ask := activity.Analyze(radar.NewAsker(*model))
 	sc := x.data.store.Schedule()
+	var errs []error
 	for _, kind := range store.Kinds {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		videos := slices.DeleteFunc(slices.Clone(pending), func(v activity.Video) bool { return v.Kind != kind })
 		items := activity.CandidatesFor(c, scope.filters(sc.Platforms[kind]), kind)
 		run := activityAnalysis{catalog: c, scope: scope, ask: ask}
-		if err := x.analyzeKind(run, kind, activity.Batch{Items: items, Videos: videos}); err != nil {
-			return err
+		if err := x.analyzeKind(ctx, run, kind, activity.Batch{Items: items, Videos: videos}); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return err
+			}
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+func (x *Activities) hasPlatformWork(c activity.Catalog, scope matchScope) bool {
+	sc := x.data.store.Schedule()
+	materials := schedule.Pending(x.data.store, sc)
+	for _, kind := range store.Kinds {
+		if len(activity.CandidatesFor(c, scope.filters(sc.Platforms[kind]), kind)) == 0 {
+			continue
+		}
+		if slices.ContainsFunc(materials, func(m store.Material) bool { return m.Kind == kind && m.ScheduledAt.IsZero() }) {
+			return true
+		}
+	}
+	return false
 }
 
 type activityAnalysis struct {
@@ -87,10 +112,14 @@ type activityAnalysis struct {
 	ask     activity.Analyze
 }
 
-func (x *Activities) analyzeKind(run activityAnalysis, kind store.Kind, job activity.Batch) error {
+func (x *Activities) analyzeKind(ctx context.Context, run activityAnalysis, kind store.Kind, job activity.Batch) error {
 	const batchSize = 3
 	done := 0
+	var errs []error
 	for batch := range slices.Chunk(job.Videos, batchSize) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		done += len(batch)
 		label := schedule.KindName(kind)
 		if run.scope.platform != "" {
@@ -101,17 +130,22 @@ func (x *Activities) analyzeKind(run activityAnalysis, kind store.Kind, job acti
 		if len(items) == 0 {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		result, err := activity.Assess(ctx, run.ask, activity.Batch{Items: items, Videos: batch})
+		batchCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		result, err := activity.Assess(batchCtx, run.ask, activity.Batch{Items: items, Videos: batch})
 		cancel()
-		if err != nil {
-			return err
+		if len(result) > 0 {
+			if saveErr := x.storeRanks(result); saveErr != nil {
+				return saveErr
+			}
 		}
-		if err = x.storeRanks(result); err != nil {
-			return err
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return err
+			}
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (run activityAnalysis) staleCampaigns(items []activity.Campaign, videos []activity.Video) []activity.Campaign {

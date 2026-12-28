@@ -35,8 +35,12 @@ function dialog(title:string, html:string, save:(form:FormData)=>Promise<void>){
 export function policyDialog(p:Policy){
   dialog("活动助手设置",`
     <label><input name="enabled" type="checkbox" ${p.enabled?"checked":""}> 发布时自动关联已匹配的活动</label>
-    <small class="muted">活动库和 AI 匹配仅在手动点击「刷新」或「匹配」时执行并保留到本地，后台和发布时均不会自动调用模型。</small>`,
-    async f=>Activities.configure({enabled:f.has("enabled")}));
+    <small class="muted">活动库和 AI 匹配仅在手动点击「刷新」或「匹配」时执行并保留到本地，后台和发布时均不会自动调用模型。</small>
+    <label>视频号活动搜索词<input name="channelQueries" value="${esc((p.channelQueries??[]).join("、"))}" placeholder="留空按待发素材标签与 AI、人工智能搜索，多个词用逗号或空格分隔"></label>`,
+    async f=>{
+      const channelQueries=String(f.get("channelQueries")??"").split(/[,，、\s]+/).map(s=>s.trim()).filter(Boolean);
+      return Activities.configure({enabled:f.has("enabled"),channelQueries});
+    });
 }
 
 function deadline(s?:number){

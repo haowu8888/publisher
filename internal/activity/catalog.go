@@ -65,7 +65,8 @@ type Source struct {
 }
 
 type Policy struct {
-	Enabled bool `json:"enabled"`
+	Enabled        bool     `json:"enabled"`
+	ChannelQueries []string `json:"channelQueries,omitempty"`
 }
 
 type Entry struct {

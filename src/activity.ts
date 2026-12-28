@@ -1,5 +1,5 @@
-import { Activities, type ActivityInfo, type Campaign, type Material } from "./mygo";
-import { ask, navigateTo, state, toast, triggerRender, view } from "./state";
+import { Activities, Library, type ActivityInfo, type Campaign, type Material } from "./mygo";
+import { ask, navigateTo, putMaterial, state, toast, triggerRender, view } from "./state";
 import { esc } from "./util";
 import { campaignDialog, policyDialog } from "./activityForm";
 import "./activity.css";
@@ -30,6 +30,8 @@ function patchActivityStage(info: ActivityInfo) {
   const label = document.getElementById("ac-stage");
   if (!label) return false;
   label.textContent = info.stage || (info.updated ? new Date(info.updated * 1000).toLocaleString("zh-CN") : "等待首次读取");
+  const cancelBtn = document.getElementById("ac-cancel");
+  if (cancelBtn) cancelBtn.hidden = !info.stage;
   view.querySelectorAll<HTMLButtonElement>("[data-ac-busy]").forEach((btn) => {
     btn.disabled = !!info.stage || btn.dataset.acUnsupported === "1";
   });
@@ -67,25 +69,30 @@ function candidates(a: Campaign) {
 
 function card(a: Campaign) {
   const matches = candidates(a);
-  const soon = a.end && a.end - now() < 3 * 86400;
+  const expired = !active(a);
+  const soon = a.end && !expired && a.end - now() < 3 * 86400;
   const hidden = ignored(a);
-  const badge = hidden ? "已隐藏" : a.original ? "需逐条核对原创" : automatic(a) ? "发布时可自动尝试参加" : method(a);
+  const badge = hidden ? (expired ? "已隐藏 · 已截止" : "已隐藏") : a.original ? "需逐条核对原创" : automatic(a) ? "发布时可自动尝试参加" : method(a);
+  const canPin = !hidden && !expired && configured(a);
   const details = [kinds(a).map(kind=>kind==="article"?"图文":"视频").join(" / "),a.organizer && "发起方 " + a.organizer,a.topic && "#" + a.topic, a.participants && a.participants.toLocaleString() + " 人参与",
     a.remaining != null && "剩余 " + a.remaining, a.joined && "已参与", a.aspect,
     a.minSeconds && "至少 " + a.minSeconds + " 秒", a.maxSeconds && "至多 " + a.maxSeconds + " 秒", a.original && "仅原创"].filter(Boolean);
   return `<article class="ac-card">
     <div class="r-sec-head"><h3>${esc(a.name)}</h3>
-    <small class="${soon ? "ac-soon" : "muted"}">${a.end ? date(a.end) + " 截止" : a.openEnded ? "无固定截止时间" : "截止时间待核对"}</small></div>
+    <small class="${soon ? "ac-soon" : "muted"}">${a.end ? date(a.end) + (expired ? " 已截止" : " 截止") : a.openEnded ? "无固定截止时间" : "截止时间待核对"}</small></div>
     <div class="row"><span class="pill ${automatic(a) ? "ok" : ""}" title="${automatic(a)?"发布时按内容相关性排序，检查通过后参加其中一项。":"请查看活动要求"}">${esc(badge)}</span><small>${esc(a.reward)}</small></div>
     <small class="muted">${esc(details.join(" · "))}</small>
     ${a.rules ? `<details><summary>查看要求</summary><div class="ac-rules">${esc(a.rules)}</div></details>` : ""}
     ${matches.length ? `<details><summary>匹配到 ${matches.length} 条素材</summary>
-      ${matches.map(x=>`<div class="ac-match"><button class="link" data-open="${esc(x.m.id)}">${esc(x.m.title)}</button><small class="muted">${esc(x.reason)}</small></div>`).join("")}</details>` : ""}
+      ${matches.map(x=>{
+        const pinned = x.m.activities?.[a.platform] === a.id;
+        return `<div class="ac-match"><div class="ac-match-head"><button class="link" data-open="${esc(x.m.id)}">${esc(x.m.title)}</button>${canPin ? `<button class="ghost sm" data-ac="${pinned ? "unpin" : "pin"}" data-id="${esc(a.id)}" data-material="${esc(x.m.id)}">${pinned ? "已指定 · 取消" : "设为必须参加"}</button>` : ""}</div><small class="muted">${esc(x.reason)}</small></div>`;
+      }).join("")}</details>` : ""}
     <div class="row ac-actions">
       ${a.link ? `<button class="link" data-rlink="${esc(a.link)}">官方详情 ↗</button>` : ""}
       ${!hidden && !a.blocked && !["track","channel-event"].includes(a.method) && supports(a.platform) ? `<button class="ghost sm" data-ac="edit" data-id="${esc(a.id)}">设置参加方式</button>` : ""}
       ${a.custom && !hidden ? `<button class="ghost sm danger" data-ac="remove" data-id="${esc(a.id)}">移除</button>` : ""}
-      <button class="ghost sm" data-ac="${hidden ? "restore" : "ignore"}" data-id="${esc(a.id)}" title="${hidden ? "恢复显示和参与设置" : "隐藏此活动，后续发布跳过它"}">${hidden ? "恢复" : "不参加"}</button>
+      <button class="ghost sm" data-ac="${hidden ? "restore" : "ignore"}" data-id="${esc(a.id)}" title="${hidden ? (expired ? "恢复后因活动已截止，不会出现在进行中列表" : "恢复显示和参与设置") : "隐藏此活动，后续发布跳过它"}">${hidden ? "恢复" : "不参加"}</button>
     </div></article>`;
 }
 
@@ -158,7 +165,8 @@ function platformPanel(d: ActivityInfo) {
       <small class="muted">${source.error?"本平台最近一次读取失败":source.checked ? "本平台读取于 "+new Date(source.checked*1000).toLocaleString("zh-CN") : "本平台尚未自动读取"}</small>
       <div class="row">
         <button data-ac="refresh-platform" data-ac-busy data-ac-unsupported="${source.canRefresh?"0":"1"}" data-id="${esc(source.platform)}" ${d.stage || !source.canRefresh ? "disabled" : ""} title="${source.canRefresh?"只读取当前平台活动":"当前平台尚未接入活动读取入口"}">刷新本平台</button>
-        <button data-ac="match-platform" data-ac-busy data-id="${esc(source.platform)}" ${d.stage?"disabled":""} title="用当前平台的活动重新匹配待发素材">匹配本平台</button>
+        <button data-ac="match-platform" data-ac-busy data-id="${esc(source.platform)}" ${d.stage?"disabled":""} title="只匹配未缓存或有变化的待发素材，节省 Token">匹配本平台</button>
+        <button class="ghost" data-ac="rematch-platform" data-ac-busy data-id="${esc(source.platform)}" ${d.stage?"disabled":""} title="忽略已有缓存，用大模型重新匹配当前平台全部待发素材">强制重算</button>
       </div>
     </div>
     <div class="stat-cards kpis kpis-4">${stats.map(([name, total]) => `<div class="stat-card"><div class="stat-name">${name}</div><div class="stat-num">${total}</div></div>`).join("")}</div>
@@ -191,6 +199,7 @@ export function renderActivities(){
   const panel = platformPanel(d);
   const canAdd = d.sources.some(s => s.platform === platform && supports(s.platform));
   view.innerHTML = `<div class="view-head"><h2>活动助手</h2><small class="muted" id="ac-stage">${esc(d.stage || (d.updated ? new Date(d.updated*1000).toLocaleString("zh-CN") : "等待首次读取"))}</small>
+    <button class="ghost sm" data-ac="cancel" id="ac-cancel" ${d.stage?"":"hidden"}>取消</button>
     <button data-ac="policy">设置</button>
     ${canAdd ? '<button data-ac="edit">添加本平台活动</button>' : ''}
     <button data-ac="match" data-ac-busy ${d.stage?"disabled":""}>匹配全部素材</button><button class="primary" data-ac="refresh" data-ac-busy ${d.stage?"disabled":""}>刷新全部平台</button></div>
@@ -234,10 +243,22 @@ export async function activityClick(el:HTMLButtonElement){
     if(ac==="tab"){section=id;return triggerRender()}
     if(ac==="edit")return campaignDialog(data,data.items.find(x=>x.id===id),platform);
     if(ac==="policy")return policyDialog(data.policy);
+    if(ac==="cancel"){await Activities.cancel();toast("已请求取消…");return}
     if(ac==="refresh")await Activities.refresh();
     if(ac==="match")await Activities.match(id);
     if(ac==="refresh-platform")await Activities.refreshPlatform(id);
     if(ac==="match-platform")await Activities.matchPlatform(id);
+    if(ac==="rematch-platform")await Activities.rematchPlatform(id);
+    if(ac==="pin"||ac==="unpin"){
+      const materialId = el.dataset.material ?? "";
+      const m = state.materials.find(x => x.id === materialId);
+      const a = data.items.find(x => x.id === id);
+      if (!m || !a) return;
+      const saved = await Library.update({ ...m, activities: { ...m.activities, [a.platform]: ac === "pin" ? a.id : "" } });
+      putMaterial(saved);
+      toast(ac === "pin" ? `已为「${m.title}」指定参加该活动` : `已取消「${m.title}」的活动指定`);
+      return triggerRender();
+    }
     if(ac==="ignore"||ac==="restore"){
       await Activities.ignore(id, ac==="ignore");
       toast(ac==="ignore"?"已隐藏，后续发布会跳过此活动":"已恢复");

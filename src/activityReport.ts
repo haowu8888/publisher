@@ -37,29 +37,33 @@ function means(p:Pair){
   return `<td class="num">${a??"—"} / ${b??"—"}<br><small class="muted">${delta==null?"样本不足":(delta>=0?"+":"")+delta+"%"} · ${p.yes.length} / ${p.other.length} 条</small></td>`;
 }
 
-function comparison(id:string,works:Work[],confirmed:Set<string>,exclude:Set<string>){
+function comparison(id:string,kind:"video"|"article",works:Work[],confirmed:Set<string>,exclude:Set<string>){
   const joined=works.filter(w=>w.materialId&&confirmed.has(w.materialId));
   const similar=words(joined.map(w=>w.title).join(" "));
   const others=works.filter(w=>w.materialId&&!exclude.has(w.materialId)&&overlap(similar,w.title));
   const values=(rows:Work[],key:string)=>rows.flatMap(w=>w.marks?.[key]?[w.marks[key]!.views]:[]);
   const cells=["1d","7d"].map(mark=>means({mark,yes:values(joined,mark),other:values(others,mark)})).join("");
-  return `<tr><td>${esc(platformName(id))}</td><td class="num">${confirmed.size}</td>${cells}</tr>`;
+  const label=kind==="article"?`${platformName(id)}（图文）`:platformName(id);
+  return `<tr><td>${esc(label)}</td><td class="num">${confirmed.size}</td>${cells}</tr>`;
 }
 
 export function activityWeek(st:WeekStats) {
   const start=Date.parse(st.from+"T00:00:00"),end=Date.parse(st.until+"T00:00:00")+day;
-  const entries=campaignData()?.entries.filter(e=>e.kind!=="article"&&e.at*1000>=start&&e.at*1000<end)??[];
+  const entries=campaignData()?.entries.filter(e=>e.at*1000>=start&&e.at*1000<end)??[];
   if(!entries.length)return "";
   const pending=entries.filter(e=>["submitted","review","linked"].includes(e.status)).length;
   const rows=st.platforms.flatMap(p=>{
     const log=entries.filter(e=>e.platform===p.id);
-    const ids=new Set(log.filter(e=>e.status==="confirmed").map(e=>e.material));
-    if(!ids.size)return [];
-    const works=(state.stats?.groups??[]).flatMap(g=>g.works[p.id]?[g.works[p.id]!]:[])
-      .filter(w=>w.kind==="video"&&Date.parse(w.publishedAt)>=start&&Date.parse(w.publishedAt)<end);
-    return [comparison(p.id,works,ids,new Set(log.map(e=>e.material)))];
+    return (["video","article"] as const).flatMap(kind=>{
+      const kindLog=log.filter(e=>(e.kind||"video")===kind);
+      const ids=new Set(kindLog.filter(e=>e.status==="confirmed").map(e=>e.material));
+      if(!ids.size)return [];
+      const works=(state.stats?.groups??[]).flatMap(g=>g.works[p.id]?[g.works[p.id]!]:[])
+        .filter(w=>w.kind===kind&&Date.parse(w.publishedAt)>=start&&Date.parse(w.publishedAt)<end);
+      return [comparison(p.id,kind,works,ids,new Set(kindLog.map(e=>e.material)))];
+    });
   });
   return `<div class="section"><div class="r-sec-head"><h4>活动效果 · ${pending} 条待确认</h4><button class="link" data-ac="records">核对收录</button></div>
     ${rows.length?`<table class="stats-table"><thead><tr><th>平台</th><th class="num">确认收录</th><th class="num">首日均播</th><th class="num">7 天均播</th></tr></thead><tbody>${rows.join("")}</tbody></table>
-    <small class="muted">收录视频 / 同平台同周同题材普通视频，限关联到素材且有对应时间点记录的作品。差异不代表活动带来的净增量。</small>`:"暂无确认收录的视频"}</div>`;
+    <small class="muted">收录作品 / 同平台同周同类型同题材普通作品，限关联到素材且有对应时间点记录的作品。差异不代表活动带来的净增量。</small>`:"暂无确认收录的作品"}</div>`;
 }

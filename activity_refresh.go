@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -26,11 +27,11 @@ func (x *Activities) Refresh() error {
 	if x.data.tasksBusy() {
 		return errors.New("发布中，请等待本轮结束")
 	}
-	return x.launch("准备读取活动", "", func() error { return x.scan(x.ids(), true) })
+	return x.launch("准备读取活动", "", func(ctx context.Context) error { return x.scan(ctx, x.ids(), true) })
 }
 
 func (x *Activities) Match(id string) error {
-	return x.launch("正在匹配素材", "", func() error { return x.analyze(matchScope{material: id}) })
+	return x.launch("正在匹配素材", "", func(ctx context.Context) error { return x.analyze(ctx, matchScope{material: id}) })
 }
 
 func (x *Activities) RefreshPlatform(id string) error {
@@ -44,7 +45,7 @@ func (x *Activities) RefreshPlatform(id string) error {
 	if x.data.tasksBusy() {
 		return errors.New("发布中，请等待本轮结束")
 	}
-	return x.launch("读取活动 · "+src.Name, id, func() error { return x.scan([]string{id}, false) })
+	return x.launch("读取活动 · "+src.Name, id, func(ctx context.Context) error { return x.scan(ctx, []string{id}, false) })
 }
 
 func (x *Activities) MatchPlatform(id string) error {
@@ -52,7 +53,15 @@ func (x *Activities) MatchPlatform(id string) error {
 		return err
 	}
 	return x.launch("匹配活动 · "+platforms.ActivitySource(id).Name, id,
-		func() error { return x.analyze(matchScope{platform: id}) })
+		func(ctx context.Context) error { return x.analyze(ctx, matchScope{platform: id}) })
+}
+
+func (x *Activities) RematchPlatform(id string) error {
+	if err := x.checkActivityPlatform(id); err != nil {
+		return err
+	}
+	return x.launch("重新匹配 · "+platforms.ActivitySource(id).Name, id,
+		func(ctx context.Context) error { return x.analyze(ctx, matchScope{platform: id, recheck: true}) })
 }
 
 func (x *Activities) checkActivityPlatform(id string) error {
@@ -62,24 +71,30 @@ func (x *Activities) checkActivityPlatform(id string) error {
 	return nil
 }
 
-func (x *Activities) launch(stage, platform string, run func() error) error {
+func (x *Activities) launch(stage, platform string, run func(context.Context) error) error {
 	x.mu.Lock()
 	if x.stage != "" {
 		x.mu.Unlock()
 		return errors.New("活动助手正在处理，请稍候")
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	x.stage = stage
+	x.cancel = cancel
 	x.mu.Unlock()
 	x.notify()
 	go func() {
-		err := run()
-		if err != nil {
+		err := run(ctx)
+		cancel()
+		x.mu.Lock()
+		x.cancel = nil
+		x.mu.Unlock()
+		if err != nil && !errors.Is(err, context.Canceled) {
 			log.Println("activity:", err)
 		}
 		save := x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
 			c.Error = ""
 			c.ErrorPlatform = ""
-			if err != nil {
+			if err != nil && !errors.Is(err, context.Canceled) {
 				c.Error = err.Error()
 				c.ErrorPlatform = platform
 			}
@@ -93,8 +108,8 @@ func (x *Activities) launch(stage, platform string, run func() error) error {
 	return nil
 }
 
-func (x *Activities) scan(ids []string, full bool) error {
-	ctx, release, ok := x.data.startBrowser()
+func (x *Activities) scan(parent context.Context, ids []string, full bool) error {
+	ctx, release, ok := x.data.startBrowser(parent)
 	if !ok {
 		return errors.New("正在读取作品数据，请稍后刷新活动")
 	}
@@ -142,7 +157,8 @@ func (x *Activities) scan(ids []string, full bool) error {
 }
 
 func (x *Activities) channelQueries() map[store.Kind][]string {
-	const maxQueries = 8
+	custom := cleanChannelQueries(x.catalog.Read().Policy.ChannelQueries)
+	maxQueries := min(max(8, len(custom)), 16)
 	sc := x.data.store.Schedule()
 	result := map[store.Kind][]string{}
 	pending := schedule.Pending(x.data.store, sc)
@@ -158,6 +174,9 @@ func (x *Activities) channelQueries() map[store.Kind][]string {
 			continue
 		}
 		var tags []string
+		for _, q := range custom {
+			tags = add(tags, q)
+		}
 		for _, m := range pending {
 			if m.Kind != kind {
 				continue
@@ -166,8 +185,10 @@ func (x *Activities) channelQueries() map[store.Kind][]string {
 				tags = add(tags, tag)
 			}
 		}
-		for _, fallback := range []string{"AI", "人工智能"} {
-			tags = add(tags, fallback)
+		if len(custom) == 0 {
+			for _, fallback := range []string{"AI", "人工智能"} {
+				tags = add(tags, fallback)
+			}
 		}
 		result[kind] = tags
 	}

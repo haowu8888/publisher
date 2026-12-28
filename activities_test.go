@@ -159,7 +159,12 @@ func TestPlansUsesCacheWithoutCallingModel(t *testing.T) {
 }
 
 func TestChannelQueriesCollectsAcrossPending(t *testing.T) {
-	s, err := store.Open(filepath.Join(t.TempDir(), "data.json"))
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := activity.Open(filepath.Join(dir, "activities.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,18 +179,104 @@ func TestChannelQueriesCollectsAcrossPending(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	x := &Activities{data: &Data{store: s}}
+	x := &Activities{data: &Data{store: s}, catalog: catalog}
 	got := x.channelQueries()[store.KindVideo]
 	for _, want := range []string{"开源", "机器人", "编程", "AI", "人工智能"} {
 		if !slices.Contains(got, want) {
 			t.Fatalf("missing query %q in %v", want, got)
 		}
 	}
+	// Custom queries take priority and disable the hardcoded AI fallback.
+	if err := x.Configure(activity.Policy{Enabled: true, ChannelQueries: []string{"独立开发", "独立开发", "科技"}}); err != nil {
+		t.Fatal(err)
+	}
+	custom := x.channelQueries()[store.KindVideo]
+	if len(custom) < 2 || custom[0] != "独立开发" || custom[1] != "科技" || slices.Contains(custom, "人工智能") {
+		t.Fatalf("custom queries=%v", custom)
+	}
+}
+
+func TestMatchPlatformUsesCacheUnlessRecheck(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateSchedule(func(sc *store.Schedule) {
+		sc.Platforms = map[store.Kind][]string{store.KindVideo: {"douyin"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := s.AddMaterials(store.Material{Kind: store.KindVideo, Title: "缓存测试"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := activity.Open(filepath.Join(dir, "activities.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	item := activity.Campaign{ID: "custom/1", Platform: "douyin", Name: "活动1", Topic: "开源", Method: "topic", Custom: true, End: now.Add(time.Hour).Unix()}
+	v := activity.Summary(ms[0])
+	rank := (activity.Ranking{Fingerprint: activity.Version(v, []activity.Campaign{item}), Matches: []activity.Match{}}).Split(v, []activity.Campaign{item})
+	if err := catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+		c.Items = []activity.Campaign{item}
+		c.Matches[ms[0].ID] = rank
+		return c, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	x := &Activities{data: &Data{store: s}, catalog: catalog}
+	c := catalog.Read()
+	if got := x.pending(c, matchScope{platform: "douyin"}); len(got) != 0 {
+		t.Fatalf("cached material should be skipped by MatchPlatform, got %+v", got)
+	}
+	if got := x.pending(c, matchScope{platform: "douyin", recheck: true}); len(got) != 1 {
+		t.Fatalf("RematchPlatform should force recheck, got %+v", got)
+	}
+}
+
+func TestCancelStopsRunningActivityJob(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := activity.Open(filepath.Join(dir, "activities.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := &Activities{data: &Data{store: s}, catalog: catalog}
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	if err := x.launch("测试任务", "douyin", func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		done <- ctx.Err()
+		return ctx.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	x.Cancel()
+	if err := <-done; err != context.Canceled {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	for range 50 {
+		if x.Info().Stage == "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	info := x.Info()
+	if info.Stage != "" || info.Error != "" {
+		t.Fatalf("after cancel expected clean state, got stage=%q error=%q", info.Stage, info.Error)
+	}
 }
 
 func TestStartBrowserIsolatedFromStatsRunning(t *testing.T) {
 	d := &Data{}
-	ctx, release, ok := d.startBrowser()
+	ctx, release, ok := d.startBrowser(context.Background())
 	if !ok {
 		t.Fatal("startBrowser failed")
 	}

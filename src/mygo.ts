@@ -299,6 +299,7 @@ export interface PlatformWeek {
 
 export interface Policy {
   enabled: boolean;
+  channelQueries?: string[];
 }
 
 export interface Promo {
@@ -1197,6 +1198,10 @@ export const Radar = {
 } as const;
 
 export const Activities = {
+  /** Cancel stops an active activity refresh or matching job. */
+  cancel(): Promise<void> {
+    return call("Activities.Cancel");
+  },
   configure(p: Policy): Promise<void> {
     return call("Activities.Configure", p);
   },
@@ -1220,6 +1225,9 @@ export const Activities = {
   },
   refreshPlatform(id: string): Promise<void> {
     return call("Activities.RefreshPlatform", id);
+  },
+  rematchPlatform(id: string): Promise<void> {
+    return call("Activities.RematchPlatform", id);
   },
   remove(id: string): Promise<void> {
     return call("Activities.Remove", id);

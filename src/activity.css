@@ -15,7 +15,9 @@
 .ac-actions { padding-top:10px; border-top:1px solid var(--line) }
 .ac-card summary,.ac-material summary { cursor:pointer; color:var(--info); font-size:13px }
 .ac-match { display:grid; gap:4px; margin:8px 0 }
-.ac-match button { text-align:left }
+.ac-match-head { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.ac-match button.link { text-align:left; min-width:0 }
+.ac-match-head button.ghost { flex:none }
 .ac-rules { white-space:pre-wrap; line-height:1.65; font-size:13px; padding:8px; max-height:220px; overflow:auto }
 .ac-soon { color:var(--warn) }
 .ac-line { border-bottom:1px solid var(--line); padding:12px 0; overflow-wrap:anywhere }

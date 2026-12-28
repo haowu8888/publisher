@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -25,6 +26,7 @@ type Activities struct {
 	radar   *radar.Radar
 	mu      sync.Mutex
 	stage   string
+	cancel  context.CancelFunc
 }
 
 type ActivityInfo struct {
@@ -151,7 +153,21 @@ func (x *Activities) Ignore(id string, ignored bool) error {
 	return err
 }
 
+func cleanChannelQueries(raw []string) []string {
+	const maxCustomQueries = 16
+	var out []string
+	for _, s := range raw {
+		s = strings.TrimSpace(s)
+		if s == "" || len(out) >= maxCustomQueries || slices.ContainsFunc(out, func(v string) bool { return strings.EqualFold(v, s) }) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 func (x *Activities) Configure(p activity.Policy) error {
+	p.ChannelQueries = cleanChannelQueries(p.ChannelQueries)
 	err := x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
 		c.Policy = p
 		return c, nil
@@ -160,6 +176,16 @@ func (x *Activities) Configure(p activity.Policy) error {
 		x.notify()
 	}
 	return err
+}
+
+// Cancel stops an active activity refresh or matching job.
+func (x *Activities) Cancel() {
+	x.mu.Lock()
+	cancel := x.cancel
+	x.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (x *Activities) Save(a activity.Campaign) error {
