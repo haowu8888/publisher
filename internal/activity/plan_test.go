@@ -74,3 +74,23 @@ func TestActivityModelIgnoresUnknownCampaigns(t *testing.T) {
 		t.Fatal("invented activity accepted")
 	}
 }
+
+func TestOpenEndedCampaigns(t *testing.T) {
+	now := time.Now()
+	a := Campaign{ID: "custom/1", Platform: "douyin", Name: "长期征集", Topic: "技术分享", Method: "topic", Custom: true}
+	c := Catalog{}
+	if note := c.Availability(a, now); note != "截止日期待核实" {
+		t.Fatal(note)
+	}
+	a.OpenEnded = true
+	if err := a.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if note := c.Availability(a, now.AddDate(1, 0, 0)); note != "" {
+		t.Fatal(note)
+	}
+	a.End = now.Add(time.Hour).Unix()
+	if err := a.Check(); err == nil {
+		t.Fatal("ambiguous deadline accepted")
+	}
+}

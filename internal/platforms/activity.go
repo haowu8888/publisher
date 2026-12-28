@@ -94,6 +94,7 @@ type feedItem struct {
 	Title, Name, Brief, DetailURL, URL string
 	ActivityID                         json.Number             `json:"activity_id"`
 	ActivityName                       string                  `json:"activity_name"`
+	ActivityStatus                     int                     `json:"activity_status"`
 	ActivityLink                       string                  `json:"activity_link"`
 	ActivityReward                     string                  `json:"activity_reward"`
 	Publish                            string                  `json:"pc_post_link"`
@@ -178,9 +179,15 @@ func (f feedItem) campaign(platform string) activity.Campaign {
 	case "xiaohongshu":
 		c.ID, c.Name, c.Start, c.End = f.ActivityID.String(), f.ActivityName, f.Start/1000, f.End/1000
 		c.Link, c.Reward, c.PublishURL = f.ActivityLink, f.ActivityReward, f.Publish
-		if len(f.Topics) == 1 {
+		if len(f.Topics) > 0 && c.PublishURL != "" {
 			c.Topic = f.Topics[0].Name
 			c.Method = "link"
+			const activeXhsCampaign = 1
+			c.OfficialOpen = f.ActivityStatus == activeXhsCampaign
+			c.OpenEnded = c.OfficialOpen && c.End == 0
+			if !c.OfficialOpen {
+				c.Blocked = "平台未开放投稿"
+			}
 		}
 	case "kuaishou":
 		c.Start, c.End, c.Participants = f.BeginTime/1000, f.EndTime/1000, f.Number

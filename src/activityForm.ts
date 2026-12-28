@@ -22,6 +22,13 @@ function dialog(title:string, html:string, save:(form:FormData)=>Promise<void>){
       await loadActivities();
     }catch(err){dlg.querySelector("p.err")!.textContent=String(err);btn.disabled=false}
   };
+  const openEnded=dlg.querySelector<HTMLInputElement>('input[name="openEnded"]');
+  const end=dlg.querySelector<HTMLInputElement>('input[name="end"]');
+  if(openEnded&&end) {
+    const updateDeadline=()=>{end.disabled=openEnded.checked;end.required=!openEnded.checked};
+    openEnded.onchange=updateDeadline;
+    updateDeadline();
+  }
   dlg.showModal();
 }
 
@@ -50,7 +57,8 @@ export function campaignDialog(d:ActivityInfo,a?:Campaign,platform=""){
     <label>活动名称<input required name="name" value="${esc(a?.name??"")}" maxlength="128"></label>
     <label>官方活动详情链接<input name="link" type="url" value="${esc(a?.link??"")}" placeholder="https://"></label>
     <div class="row"><label>指定话题<input required name="topic" value="${esc(a?.topic??"")}" placeholder="不含 #"></label>
-    <label>截止时间<input required name="end" type="datetime-local" value="${deadline(a?.end)}"></label></div>
+    <label>截止时间<input name="end" type="datetime-local" value="${deadline(a?.end)}"></label></div>
+    <label><input type="checkbox" name="openEnded" ${a?.openEnded?"checked":""}> 无固定截止时间</label>
     <label>奖励<input name="reward" value="${esc(a?.reward??"")}"></label>
     <label>参与要求<textarea name="rules">${esc(a?.rules??"")}</textarea></label>
     <div class="row"><label>画幅<select name="aspect"><option value="">不限</option>${["横屏","竖屏","方形"].map(x=>`<option ${a?.aspect===x?"selected":""}>${x}</option>`).join("")}</select></label>
@@ -62,6 +70,6 @@ export function campaignDialog(d:ActivityInfo,a?:Campaign,platform=""){
      const val=(k:string)=>String(f.get(k)??"");
      await Activities.save({id:a?.id??"",platform:val("platform"),name:val("name"),topic:val("topic"),link:val("link"),rules:val("rules"),reward:val("reward"),
        minSeconds:Number(f.get("min")),maxSeconds:Number(f.get("max")),aspect:val("aspect"),original:f.has("original"),method:val("method"),custom:true,
-       start:a?.start??0,end:new Date(val("end")).getTime()/1000,blocked:"",participants:a?.participants??0,joined:a?.joined??false,remaining:a?.remaining});
+       start:a?.start??0,openEnded:f.has("openEnded"),end:f.has("openEnded")?0:new Date(val("end")).getTime()/1000,blocked:"",participants:a?.participants??0,joined:a?.joined??false,remaining:a?.remaining});
    });
 }

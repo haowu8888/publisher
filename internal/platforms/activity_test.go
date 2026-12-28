@@ -17,9 +17,9 @@ func TestBjhActivityExtraConditions(t *testing.T) {
 		t.Fatalf("editorial wording blocked ordinary entry: %v", err)
 	}
 	for rule, want := range map[string]string{
-		"视频必须独家投稿":                              "独家投稿",
-		"报名后方可投稿":                               "报名",
-		"作品时长至少30秒":                             "时长至少",
+		"视频必须独家投稿": "独家投稿",
+		"报名后方可投稿":  "报名",
+
 		"仅限原创视频":                                "原创",
 		"投稿链接：https://docs.qq.com/form/example": "外部表单",
 	} {
@@ -37,6 +37,29 @@ func TestActivityFeeds(t *testing.T) {
 	got, err := parseActivityFeed(ActivitySource("baijiahao"), []string{body})
 	if err != nil || len(got) != 2 || got[0].Topic != "知识分享" || got[0].Method != "topic" || got[1].Blocked == "" {
 		t.Fatalf("items=%+v err=%v", got, err)
+	}
+}
+
+func TestBjhCampaignMediaRequirements(t *testing.T) {
+	a := activity.Campaign{Name: "科技分享", Topic: "科技分享"}
+	const intro = "科技分享\n发布时添加活动话题 #科技分享# 即可参与。"
+	got, err := verifiedBjhRules(intro+"\n仅限竖屏视频，作品时长至少30秒，作品时长至多3分钟", a)
+	if err != nil || got.MinSeconds != 30 || got.MaxSeconds != 180 || got.Aspect != "竖屏" {
+		t.Fatalf("campaign=%+v, err=%v", got, err)
+	}
+	if _, err := verifiedBjhRules(intro+"\n使用度加AI制作作品，视频时长≥20秒", a); err == nil {
+		t.Fatal("failed to enforce separate creation-tool requirement")
+	}
+}
+
+func TestXhsOfficialOpenCampaign(t *testing.T) {
+	const body = `{"data":{"activity_list":[{"activity_id":123,"activity_name":"技术分享","activity_status":1,"topic_infos":[{"name":"技术分享"}],"pc_post_link":"https://creator.xiaohongshu.com/publish/publish?activity_id=123"},{"activity_id":456,"activity_name":"已经结束","activity_status":2,"topic_infos":[{"name":"技术旧帖"}],"pc_post_link":"https://creator.xiaohongshu.com/publish/publish?activity_id=456"}]}}`
+	items, err := parseActivityFeed(ActivitySource("xiaohongshu"), []string{body})
+	if err != nil || len(items) != 2 {
+		t.Fatalf("campaigns=%v err=%v", items, err)
+	}
+	if !items[0].OfficialOpen || !items[0].OpenEnded || items[0].VideoURL() == "" || items[1].Blocked == "" {
+		t.Fatal(items)
 	}
 }
 func TestCheckActivityForm(t *testing.T) {

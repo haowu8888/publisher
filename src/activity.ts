@@ -51,7 +51,7 @@ function card(a: Campaign) {
     a.minSeconds && "至少 " + a.minSeconds + " 秒", a.maxSeconds && "至多 " + a.maxSeconds + " 秒", a.original && "仅原创"].filter(Boolean);
   return `<article class="ac-card">
     <div class="r-sec-head"><h3>${esc(a.name)}</h3>
-    <small class="${soon ? "ac-soon" : "muted"}">${a.end ? date(a.end) + " 截止" : "截止时间待核对"}</small></div>
+    <small class="${soon ? "ac-soon" : "muted"}">${a.end ? date(a.end) + " 截止" : a.openEnded ? "无固定截止时间" : "截止时间待核对"}</small></div>
     <div class="row"><span class="pill ${automatic(a) ? "ok" : ""}" title="${automatic(a)?"发布时按内容相关性排序，检查通过后参加其中一项。":"请查看活动要求"}">${esc(badge)}</span><small>${esc(a.reward)}</small></div>
     <small class="muted">${esc(details.join(" · "))}</small>
     ${a.rules ? `<details><summary>查看要求</summary><div class="ac-rules">${esc(a.rules)}</div></details>` : ""}

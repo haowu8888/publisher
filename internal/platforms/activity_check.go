@@ -19,7 +19,14 @@ func verifyBjhActivity(ctx context.Context, b *browser.Browser, a activity.Campa
 	if err != nil {
 		return err
 	}
-	return checkBjhRules(body, a)
+	latest, err := verifiedBjhRules(body, a)
+	if err != nil {
+		return err
+	}
+	if latest.Aspect != a.Aspect || latest.MinSeconds != a.MinSeconds || latest.MaxSeconds != a.MaxSeconds {
+		return errors.New("活动的画幅或时长要求已更新，刷新后重新匹配")
+	}
+	return nil
 }
 
 func readBjhActivity(ctx context.Context, b *browser.Browser, a activity.Campaign) (string, error) {
@@ -73,7 +80,7 @@ func readBjhRuleDetails(ctx context.Context, b *browser.Browser, items []activit
 					const maxRuleRunes = 4800
 					chars := []rune(body)
 					a.Rules = string(chars[:min(len(chars), maxRuleRunes)])
-					err = checkBjhRules(body, a)
+					a, err = verifiedBjhRules(body, a)
 				}
 				if err != nil {
 					a.RuleNote = err.Error()
@@ -98,34 +105,45 @@ var (
 		{"需要通过外部表单投稿", regexp.MustCompile(`(?:投稿|报名)(?:链接|表单)[：:]|(?:填写|提交)(?:报名|投稿)表单`)},
 		{"账号暂不符合资格", regexp.MustCompile(`无参与资格|不符合参与条件|暂不具备参与资格`)},
 		{"要求先报名或领任务", regexp.MustCompile(`(?:必须|需要|需提前|请先)(?:先|提前)?(?:完成)?(?:报名|领取任务)|(?:报名|领取任务)后(?:方可|才能|再)(?:投稿|发布)`)},
+		{"指定工具或指定投稿端", regexp.MustCompile(`(?:使用|通过)(?:度加AI|指定工具)制作作品|投稿时选择「[^」]+」活动|(?:百家号电脑端|电脑端投稿)无效`)},
 		{"要求独家投稿或授权", regexp.MustCompile(`(?:要求|须为|必须|仅限|需要|需)(?:平台)?独家(?:投稿|发布|授权|合作|签约)|(?:独家授权|转授权|排他授权|签署协议|签订合同)`)},
 		{"要求原创或首发", regexp.MustCompile(`(?:仅限|必须|须为|需为)(?:平台)?(?:原创|首发)|(?:须|需|必须)(?:在|于)百家号首发`)},
-		{"要求指定画幅或时长", regexp.MustCompile(`(?:仅限|必须|须为|需为)(?:横屏|竖屏)|(?:横屏|竖屏)视频(?:才能|方可)|(?:投稿|参赛)?(?:作品|视频)?时长(?:至少|至多|不低于|不少于|不得超过|不超过|[≥≤>＜])`)},
+		{"要求指定画幅或时长", regexp.MustCompile(`(?:仅限|必须|须为|需为)(?:横屏|竖屏)|(?:横屏|竖屏)视频(?:才能|方可)|(?:投稿|参赛)?(?:作品|视频)?时长(?:须|应|必须|为|要求|[：:])*(?:至少|至多|不低于|不少于|不得超过|不超过|[≥≤<>＜＞])`)},
 		{"需要付费或保证金", regexp.MustCompile(`(?:报名费为|必须付费|须付费|支付报名费|缴纳押金|缴纳保证金)`)},
 	}
 )
 
 func checkBjhRules(body string, a activity.Campaign) error {
+	_, err := verifiedBjhRules(body, a)
+	return err
+}
+
+func verifiedBjhRules(body string, a activity.Campaign) (activity.Campaign, error) {
 	s := bjhRuleSpace.ReplaceAllString(body, "")
 	topic := strings.ReplaceAll(s, "＃", "#")
 	if !strings.Contains(s, bjhRuleSpace.ReplaceAllString(a.Name, "")) || !strings.Contains(topic, "#"+a.Topic) {
-		return errors.New("活动详情里的名称或话题与活动库不一致")
+		return a, errors.New("活动详情里的名称或话题与活动库不一致")
 	}
+	media, remaining, err := bxMediaRules(s)
+	if err != nil {
+		return a, err
+	}
+	a.MinSeconds, a.MaxSeconds, a.Aspect = media.MinSeconds, media.MaxSeconds, media.Aspect
 	for _, rule := range bjhExtraRules {
-		if hit := rule.match.FindString(s); hit != "" {
-			return fmt.Errorf("%s（官方页面写有「%s」）", rule.description, hit)
+		if hit := rule.match.FindString(remaining); hit != "" {
+			return a, fmt.Errorf("%s（官方页面写有「%s」）", rule.description, hit)
 		}
 	}
 	for _, line := range strings.FieldsFunc(body, func(r rune) bool { return strings.ContainsRune("\n。！；", r) }) {
 		line = bjhRuleSpace.ReplaceAllString(line, "")
 		if strings.Contains(line, "发布时添加活动话题#"+a.Topic+"#") {
-			return nil
+			return a, nil
 		}
 		for _, m := range bjhTopicAction.FindAllStringSubmatch(line, -1) {
 			if m[1] == a.Topic {
-				return nil
+				return a, nil
 			}
 		}
 	}
-	return fmt.Errorf("活动详情未写明带 #%s 发布即可投稿", a.Topic)
+	return a, fmt.Errorf("活动详情未写明带 #%s 发布即可投稿", a.Topic)
 }

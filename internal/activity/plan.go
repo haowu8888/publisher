@@ -1,7 +1,9 @@
 package activity
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -108,7 +110,7 @@ func (c Catalog) Availability(a Campaign, now time.Time) string {
 	if a.Remaining != nil && *a.Remaining <= 0 {
 		return "参与名额已用完"
 	}
-	if a.End == 0 {
+	if a.End == 0 && !a.OpenEnded {
 		return "截止日期待核实"
 	}
 	if a.Topic == "" || !topicName.MatchString(a.Topic) {
@@ -138,6 +140,9 @@ func (c Catalog) automaticIssue(a Campaign, now time.Time) string {
 		return ""
 	}
 	if a.Platform == "xiaohongshu" && a.Method == "link" {
+		if a.OfficialOpen && a.VideoURL() != "" {
+			return ""
+		}
 		return "请先核对活动详情中的视频投稿要求"
 	}
 	return "请先确认活动规则及报名要求"
@@ -158,6 +163,20 @@ var hashtag = regexp.MustCompile(`[#＃]([\p{L}\p{N}_·-]+)`)
 
 func (a Campaign) RequiredTopics() []string {
 	out := []string{a.Topic}
+	if a.Method == "link" && a.VideoURL() != "" {
+		if u, err := url.Parse(a.PublishURL); err == nil {
+			var official []struct {
+				Name string `json:"name"`
+			}
+			if err = json.Unmarshal([]byte(u.Query().Get("topics")), &official); err == nil {
+				for _, topic := range official {
+					if topicName.MatchString(topic.Name) && !slices.Contains(out, topic.Name) {
+						out = append(out, topic.Name)
+					}
+				}
+			}
+		}
+	}
 	if !a.Custom {
 		return out
 	}

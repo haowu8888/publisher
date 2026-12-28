@@ -72,6 +72,8 @@ export interface Campaign {
   publishURL?: string;
   start: number;
   end: number;
+  openEnded?: boolean;
+  officialOpen?: boolean;
   participants: number;
   remaining?: number;
   joined: boolean;

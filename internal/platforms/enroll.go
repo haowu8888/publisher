@@ -20,6 +20,9 @@ import (
 // the platform's own site. Never follow a payment or terms dialog.
 func Enroll(ctx context.Context, b *browser.Browser, plan activity.Plan, mode store.Mode) error {
 	a := plan.Offer
+	if a.Method == "link" && a.Platform == "xiaohongshu" {
+		return verifyXhsActivity(ctx, b, a)
+	}
 	if !a.Custom && a.Platform == "baijiahao" && a.Method == "topic" {
 		return verifyBjhActivity(ctx, b, a)
 	}

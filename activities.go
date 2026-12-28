@@ -125,11 +125,17 @@ func (x *Activities) Save(a activity.Campaign) error {
 	}
 	a.Custom = true
 	a.PublishURL = ""
+	if a.OpenEnded {
+		a.End = 0
+	}
 	if err := a.Check(); err != nil {
 		return err
 	}
-	if a.End <= time.Now().Unix() || a.Topic == "" {
-		return errors.New("请填写准确话题与未来的截止时间")
+	if a.Topic == "" {
+		return errors.New("请填写活动指定话题")
+	}
+	if !a.OpenEnded && a.End <= time.Now().Unix() {
+		return errors.New("请选择未来的截止时间，或勾选无固定截止时间")
 	}
 	if !slices.Contains([]string{"topic", "claim", "signup", "link"}, a.Method) {
 		return errors.New("参与方式无效")

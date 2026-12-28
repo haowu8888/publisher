@@ -33,6 +33,8 @@ type Campaign struct {
 	PublishURL   string `json:"publishURL,omitempty"`
 	Start        int64  `json:"start"`
 	End          int64  `json:"end"`
+	OpenEnded    bool   `json:"openEnded,omitempty"`
+	OfficialOpen bool   `json:"officialOpen,omitempty"`
 	Participants int64  `json:"participants"`
 	Remaining    *int   `json:"remaining,omitempty"`
 	Joined       bool   `json:"joined"`
@@ -142,6 +144,9 @@ func (c Campaign) Check() error {
 	}
 	if c.End != 0 && c.End <= c.Start {
 		return errors.New("截止时间必须晚于开始时间")
+	}
+	if c.OpenEnded && c.End != 0 {
+		return errors.New("无固定截止时间的活动不能填写截止日期")
 	}
 	if c.Link != "" && !ValidURL(c.Link) {
 		return fmt.Errorf("活动链接无效：%s", c.Name)
