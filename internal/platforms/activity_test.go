@@ -30,6 +30,20 @@ func TestBjhActivityExtraConditions(t *testing.T) {
 	if err := checkBjhRules("热爆趣创赛\n#热爆趣创赛", a); err == nil {
 		t.Fatal("topic listed without a submission instruction")
 	}
+	// Header/navigation text before the rule section should not falsely block, and English topic case should match.
+	b := activity.Campaign{Name: "AI创作赛", Topic: "AI_Tech"}
+	if err := checkBjhRules("首页 热门活动已结束\nAI创作赛\n活动介绍\n发布时添加活动话题 #ai_tech# 即可参与。", b); err != nil {
+		t.Fatalf("header wording or topic case falsely blocked campaign: %v", err)
+	}
+}
+
+func TestFitTitleZeroOrNegativeLimit(t *testing.T) {
+	if got := fitTitle("测试标题", 0); got != "" {
+		t.Fatalf("got %q", got)
+	}
+	if got := fitTitle("测试标题", -5); got != "" {
+		t.Fatalf("got %q", got)
+	}
 }
 
 func TestActivityFeeds(t *testing.T) {
@@ -84,5 +98,13 @@ func TestCheckActivityForm(t *testing.T) {
 	j.Activity.Note = ""
 	if err = j.checkActivity(page, "#editor"); err != nil || !j.Activity.Selected {
 		t.Fatalf("exact topic: %v", err)
+	}
+	_, err = page.Eval(`()=>document.querySelector('#editor').innerHTML='<span contenteditable="false">＃ai_tech</span>'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Activity = &activity.Plan{Required: true, Offer: activity.Campaign{Topic: "AI_Tech", End: time.Now().Add(time.Hour).Unix()}}
+	if err = j.checkActivity(page, "#editor"); err != nil || !j.Activity.Selected {
+		t.Fatalf("case-insensitive full-width topic: %v", err)
 	}
 }

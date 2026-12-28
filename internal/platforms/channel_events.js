@@ -33,11 +33,15 @@
     input.dispatchEvent(new Event("input", {bubbles:true}));
     click(button);
     let seenLoading = !!loading();
+    const quietAt = Date.now() + 2000;
     return await awaitValue(() => {
       seenLoading ||= !!loading();
       const result = rows();
       const after = JSON.stringify(result.map(({name,organizer})=>[name,organizer]));
-      return !loading() && (seenLoading || before!==after) ? result : undefined;
+      if (loading()) return undefined;
+      if (seenLoading || before !== after) return result;
+      if (Date.now() >= quietAt) return result;
+      return undefined;
     }, "视频号活动搜索未返回结果：" + keyword);
   };
   if (selection) {

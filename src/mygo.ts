@@ -29,6 +29,7 @@ export interface ActivityInfo {
   entries: Entry[];
   stage: string;
   error: string;
+  errorPlatform?: string;
   updated: number;
   ignored: Record<string, boolean>;
   available: Record<string, boolean>;
@@ -1302,6 +1303,8 @@ export const Scheduler = {
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
+  /** ActivitiesUpdated notifies the UI whenever activity state, stage, or results change. */
+  activitiesUpdated: event<ActivityInfo>("activitiesUpdated"),
   /** StatsUpdated is sent when a read of the platforms' stats ends with full data. */
   statsUpdated: event<StatsInfo>("statsUpdated"),
   /**

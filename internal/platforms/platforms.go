@@ -746,6 +746,9 @@ func truncate(s string, n int) string {
 // fitTitle shortens a title to n characters, ending it at a clause or word
 // break when that keeps more than half of it.
 func fitTitle(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
 	r := []rune(s)
 	if len(r) <= n {
 		return s

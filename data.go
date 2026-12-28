@@ -64,6 +64,7 @@ type Data struct {
 
 	mu        sync.Mutex
 	running   bool
+	bgBusy    bool
 	activeIDs []string
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -349,7 +350,10 @@ func (d *Data) CollectOne(id string) error {
 // CancelCollect cancels an active stats collection run.
 func (d *Data) CancelCollect() {
 	d.mu.Lock()
-	cancel := d.cancel
+	var cancel context.CancelFunc
+	if d.running {
+		cancel = d.cancel
+	}
 	d.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -441,17 +445,39 @@ func (d *Data) yieldToTasks() {
 	}
 }
 
-// start marks a read as running, unless one is.
+// start marks a stats read as running, unless any background browser scan is active.
 func (d *Data) start() (context.Context, context.CancelFunc, chan struct{}, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.running {
+	if d.bgBusy || d.running {
 		return nil, nil, nil, false
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	d.running, d.cancel, d.done = true, cancel, done
+	d.running, d.bgBusy, d.cancel, d.done = true, true, cancel, done
 	return ctx, cancel, done, true
+}
+
+// startBrowser claims exclusive background access to the shared browser for
+// non-stats work (such as scanning activities) without marking stats as running.
+// yieldToTasks still cancels and waits for it before publish tasks start.
+func (d *Data) startBrowser() (context.Context, func(), bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.bgBusy || d.running {
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	d.bgBusy, d.cancel, d.done = true, cancel, done
+	release := func() {
+		cancel()
+		d.mu.Lock()
+		d.bgBusy, d.cancel, d.done = false, nil, nil
+		d.mu.Unlock()
+		close(done)
+	}
+	return ctx, release, true
 }
 
 func (d *Data) platformStatsSummary(p *platforms.Platform) *PlatformStats {
@@ -493,7 +519,7 @@ func isSerialStats(id string) bool {
 func (d *Data) collect(ctx context.Context, list []*platforms.Platform, lookback time.Duration) {
 	defer func() {
 		d.mu.Lock()
-		d.running, d.activeIDs, d.cancel, d.done = false, nil, nil, nil
+		d.running, d.bgBusy, d.activeIDs, d.cancel, d.done = false, false, nil, nil, nil
 		d.mu.Unlock()
 		StatsUpdated.Broadcast(d.Info())
 		if d.onRead != nil {

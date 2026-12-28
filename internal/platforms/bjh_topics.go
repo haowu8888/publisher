@@ -88,20 +88,28 @@ func removeBjhUnmatched(page *rod.Page, editor *rod.Element, before, typed strin
 	return nil
 }
 
-func normalizeBjhText(text string) string { return strings.ReplaceAll(text, "\u00a0", " ") }
+func normalizeBjhText(text string) string {
+	text = strings.ReplaceAll(text, "\u200b", "")
+	return strings.ReplaceAll(text, "\u00a0", " ")
+}
 
 // Selection and Backspace notify the rich-text editor through its normal input path.
 const selectPendingBjhTopic = `function(before,typed){
- const text=this.textContent;
- const normalized=value=>value.replace(/\u00a0/g," ");
- if(normalized(text)!==normalized(before+typed))return false;
+ const normalized=value=>value.replace(/\u200b/g,"").replace(/\u00a0/g," ");
+ const wantBefore=normalized(before);
+ const wantTyped=normalized(typed);
+ if(normalized(this.textContent)!==wantBefore+wantTyped)return false;
  this.focus();
  const walker=document.createTreeWalker(this,NodeFilter.SHOW_TEXT);
  let count=0,start=null,end=null,offset=0;
  for(let node=walker.nextNode();node;node=walker.nextNode()){
   end=node;
-  if(!start&&count+node.length>before.length){start=node;offset=before.length-count}
-  count+=node.length;
+  const raw=node.nodeValue||"";
+  for(let i=0;i<raw.length;i++){
+   if(raw[i]==="\u200b")continue;
+   if(!start&&count===wantBefore.length){start=node;offset=i}
+   count++;
+  }
  }
  if(!start||!end)return false;
  const range=document.createRange();

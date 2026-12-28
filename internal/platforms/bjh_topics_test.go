@@ -22,7 +22,7 @@ func checkBjhTopicRemoval(t *testing.T, rb *rod.Browser) {
 	}
 	defer page.Close()
 	const mount = `()=>{
-  document.body.innerHTML='<div id=editor contenteditable=true>AI 新闻日报 <span contenteditable=false>#周榜挑战赛</span><span> #AI日报</span></div>';
+  document.body.innerHTML='<div id=editor contenteditable=true>AI 新闻日报 <span contenteditable=false>\u200b#周榜挑战赛</span><span>\u200b\u00a0#AI日报</span></div>';
  }`
 	if _, err := page.Eval(mount); err != nil {
 		t.Fatal(err)

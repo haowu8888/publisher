@@ -12,27 +12,35 @@ import (
 	"publisher/internal/platforms"
 	"publisher/internal/radar"
 	"publisher/internal/store"
+
+	"github.com/egoist/mygo"
 )
 
+// ActivitiesUpdated notifies the UI whenever activity state, stage, or results change.
+var ActivitiesUpdated = mygo.NewEvent[ActivityInfo]("activitiesUpdated")
+
 type Activities struct {
-	catalog *activity.Store
-	data    *Data
-	radar   *radar.Radar
-	mu      sync.Mutex
-	stage   string
+	catalog     *activity.Store
+	data        *Data
+	radar       *radar.Radar
+	mu          sync.Mutex
+	stage       string
+	nextRefresh time.Time
+	backoff     time.Duration
 }
 
 type ActivityInfo struct {
-	Policy    activity.Policy             `json:"policy"`
-	Sources   []activity.Source           `json:"sources"`
-	Items     []activity.Campaign         `json:"items"`
-	Matches   map[string][]activity.Match `json:"matches"`
-	Entries   []activity.Entry            `json:"entries"`
-	Stage     string                      `json:"stage"`
-	Error     string                      `json:"error"`
-	Updated   int64                       `json:"updated"`
-	Ignored   map[string]bool             `json:"ignored"`
-	Available map[string]bool             `json:"available"`
+	Policy        activity.Policy             `json:"policy"`
+	Sources       []activity.Source           `json:"sources"`
+	Items         []activity.Campaign         `json:"items"`
+	Matches       map[string][]activity.Match `json:"matches"`
+	Entries       []activity.Entry            `json:"entries"`
+	Stage         string                      `json:"stage"`
+	Error         string                      `json:"error"`
+	ErrorPlatform string                      `json:"errorPlatform,omitempty"`
+	Updated       int64                       `json:"updated"`
+	Ignored       map[string]bool             `json:"ignored"`
+	Available     map[string]bool             `json:"available"`
 }
 
 func newActivities(path string, d *Data, r *radar.Radar) (*Activities, error) {
@@ -64,7 +72,7 @@ func (x *Activities) Info() ActivityInfo {
 	x.mu.Lock()
 	stage := x.stage
 	x.mu.Unlock()
-	out := ActivityInfo{Policy: c.Policy, Stage: stage, Error: c.Error, Updated: c.Updated, Matches: map[string][]activity.Match{}, Items: []activity.Campaign{}, Sources: []activity.Source{}, Entries: []activity.Entry{}, Ignored: map[string]bool{}, Available: map[string]bool{}}
+	out := ActivityInfo{Policy: c.Policy, Stage: stage, Error: c.Error, ErrorPlatform: c.ErrorPlatform, Updated: c.Updated, Matches: map[string][]activity.Match{}, Items: []activity.Campaign{}, Sources: []activity.Source{}, Entries: []activity.Entry{}, Ignored: map[string]bool{}, Available: map[string]bool{}}
 	now := time.Now()
 	for _, id := range ids {
 		src := platforms.ActivitySource(id)
@@ -101,8 +109,30 @@ func (x *Activities) Info() ActivityInfo {
 	return out
 }
 
+func (x *Activities) notify() {
+	if x.data == nil || x.data.store == nil || x.catalog == nil {
+		return
+	}
+	ActivitiesUpdated.Broadcast(x.Info())
+}
+
+func (x *Activities) pruneMatches(c *activity.Catalog) {
+	if len(c.Matches) == 0 || x.data == nil || x.data.store == nil {
+		return
+	}
+	live := map[string]bool{}
+	for _, m := range x.data.store.Materials() {
+		live[m.ID] = true
+	}
+	for id := range c.Matches {
+		if !live[id] {
+			delete(c.Matches, id)
+		}
+	}
+}
+
 func (x *Activities) Ignore(id string, ignored bool) error {
-	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+	err := x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
 		if !slices.ContainsFunc(c.Items, func(a activity.Campaign) bool { return a.ID == id }) {
 			return c, errors.New("活动已下架")
 		}
@@ -117,13 +147,21 @@ func (x *Activities) Ignore(id string, ignored bool) error {
 		}
 		return c, nil
 	})
+	if err == nil {
+		x.notify()
+	}
+	return err
 }
 
 func (x *Activities) Configure(p activity.Policy) error {
-	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+	err := x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
 		c.Policy = p
 		return c, nil
 	})
+	if err == nil {
+		x.notify()
+	}
+	return err
 }
 
 func (x *Activities) Save(a activity.Campaign) error {
@@ -163,7 +201,7 @@ func (x *Activities) Save(a activity.Campaign) error {
 	if (a.Method == "claim" || a.Method == "signup") && !platforms.EnrollmentURL(a) {
 		return errors.New("报名或领取需要该平台官方活动详情链接")
 	}
-	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+	err := x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
 		next := slices.Clone(c.Items)
 		at := slices.IndexFunc(next, func(v activity.Campaign) bool { return v.ID == a.ID })
 		if at < 0 && !strings.HasPrefix(a.ID, "custom/") {
@@ -186,17 +224,25 @@ func (x *Activities) Save(a activity.Campaign) error {
 		c.Items = next
 		return c, nil
 	})
+	if err == nil {
+		x.notify()
+	}
+	return err
 }
 
 func (x *Activities) Remove(id string) error {
-	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+	err := x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
 		c.Items = slices.DeleteFunc(slices.Clone(c.Items), func(a activity.Campaign) bool { return a.Custom && a.ID == id })
 		return c, nil
 	})
+	if err == nil {
+		x.notify()
+	}
+	return err
 }
 
 func (x *Activities) Confirm(task string, accepted bool) error {
-	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+	err := x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
 		items := slices.Clone(c.Entries)
 		i := slices.IndexFunc(items, func(e activity.Entry) bool { return e.Task == task })
 		if i < 0 {
@@ -215,4 +261,8 @@ func (x *Activities) Confirm(task string, accepted bool) error {
 		c.Entries = items
 		return c, nil
 	})
+	if err == nil {
+		x.notify()
+	}
+	return err
 }

@@ -5,7 +5,6 @@ import { campaignDialog, policyDialog } from "./activityForm";
 import "./activity.css";
 
 let data: ActivityInfo | undefined;
-let poll = 0;
 const platformPreference = "activities.platform";
 let platform = localStorage.getItem(platformPreference) ?? "";
 let section = "catalog";
@@ -21,15 +20,39 @@ const method = (a: Campaign) => a.blocked || a.ruleNote || ({claim:"先领任务
 const kinds = (a: Campaign) => a.kinds?.length ? a.kinds : ["video"] as const;
 export const campaignData = () => data;
 
+function contentFingerprint(info?: ActivityInfo) {
+  if (!info) return "";
+  const { stage: _, ...rest } = info;
+  return JSON.stringify(rest);
+}
+
+function patchActivityStage(info: ActivityInfo) {
+  const label = document.getElementById("ac-stage");
+  if (!label) return false;
+  label.textContent = info.stage || (info.updated ? new Date(info.updated * 1000).toLocaleString("zh-CN") : "等待首次读取");
+  view.querySelectorAll<HTMLButtonElement>("[data-ac-busy]").forEach((btn) => {
+    btn.disabled = !!info.stage || btn.dataset.acUnsupported === "1";
+  });
+  return true;
+}
+
+export function applyActivities(info: ActivityInfo) {
+  const stageOnly = !!data && contentFingerprint(data) === contentFingerprint(info);
+  data = info;
+  const m = state.materials.find((m) => m.id === state.selected);
+  const current = document.querySelector("#material-activities");
+  if (state.view === "library" && current && m) updateMaterialActivity(current, m);
+  if (state.view === "activities") {
+    if (stageOnly && patchActivityStage(info)) return;
+    triggerRender();
+  } else if (!stageOnly && (state.view === "topics" || state.view === "reports")) {
+    triggerRender();
+  }
+}
+
 export async function loadActivities() {
-  clearTimeout(poll);
   try {
-    data = await Activities.info();
-    const m=state.materials.find(m=>m.id===state.selected);
-    const current=document.querySelector("#material-activities");
-    if (state.view==="library" && current && m) updateMaterialActivity(current,m);
-    if (state.view === "activities" || state.view === "topics" || state.view === "reports") triggerRender();
-    if (data.stage) poll = window.setTimeout(loadActivities, 3000);
+    applyActivities(await Activities.info());
   } catch (e) { toast(String(e), true); }
 }
 
@@ -129,27 +152,34 @@ function platformPanel(d: ActivityInfo) {
   const stats = platformStats(d, items, entries);
   const sections = [["catalog", "活动库"], ["history", "参与记录"], ["sources", source.error ? "来源 · 读取异常" : "来源"]];
   const body = section === "sources" ? sourcePanel(source, stats[0]![1]) : section === "history" ? history(entries) : tools(items);
+  const showError = d.error && (!d.errorPlatform || d.errorPlatform === source.platform);
   return `${platformTabs(d.sources)}
     <div class="ac-platform-actions">
       <small class="muted">${source.error?"本平台最近一次读取失败":source.checked ? "本平台读取于 "+new Date(source.checked*1000).toLocaleString("zh-CN") : "本平台尚未自动读取"}</small>
       <div class="row">
-        <button data-ac="refresh-platform" data-id="${esc(source.platform)}" ${d.stage || !source.canRefresh ? "disabled" : ""} title="${source.canRefresh?"只读取当前平台活动":"当前平台尚未接入活动读取入口"}">刷新本平台</button>
-        <button data-ac="match-platform" data-id="${esc(source.platform)}" ${d.stage?"disabled":""} title="用当前平台的活动重新匹配待发素材">匹配本平台</button>
+        <button data-ac="refresh-platform" data-ac-busy data-ac-unsupported="${source.canRefresh?"0":"1"}" data-id="${esc(source.platform)}" ${d.stage || !source.canRefresh ? "disabled" : ""} title="${source.canRefresh?"只读取当前平台活动":"当前平台尚未接入活动读取入口"}">刷新本平台</button>
+        <button data-ac="match-platform" data-ac-busy data-id="${esc(source.platform)}" ${d.stage?"disabled":""} title="用当前平台的活动重新匹配待发素材">匹配本平台</button>
       </div>
     </div>
     <div class="stat-cards kpis kpis-4">${stats.map(([name, total]) => `<div class="stat-card"><div class="stat-name">${name}</div><div class="stat-num">${total}</div></div>`).join("")}</div>
     <div class="ac-bar"><div class="segmented">${sections.map(([key, name]) => `<button class="${section===key?"active":""}" data-ac="tab" data-id="${key}">${name}</button>`).join("")}</div>
     <small class="muted">${d.policy.enabled?"发布时优先参加最合适的活动":"自动参与已关闭"}</small></div>
-    ${d.error ? `<p class="err">${esc(d.error)}</p>` : ""}
+    ${showError ? `<p class="err">${esc(d.error)}</p>` : ""}
     ${body}`;
 }
 
 function platformStats(d: ActivityInfo, items: Campaign[], entries: ActivityInfo["entries"]): [string, number][] {
   const visible = items.filter(a => active(a) && !ignored(a));
-  const campaignIDs = new Set(visible.map(a => a.id));
+  const campaignByID = new Map(visible.map(a => [a.id, a]));
+  const matchedMaterials = state.materials.filter(m =>
+    !m.published?.[platform] && d.matches[m.id]?.some(match => {
+      const a = campaignByID.get(match.id);
+      return !!a && kinds(a).some(kind => kind === m.kind);
+    }),
+  ).length;
   return [
     ["进行中", visible.length],
-    ["已匹配素材", Object.values(d.matches).filter(matches => matches?.some(m => campaignIDs.has(m.id))).length],
+    ["已匹配素材", matchedMaterials],
     ["确认收录", entries.filter(e => e.status === "confirmed").length],
     ["三天内截止", visible.filter(a => a.end && a.end - now() < 3 * 86400).length],
   ];
@@ -160,10 +190,10 @@ export function renderActivities(){
   if (!d) return void (view.innerHTML = '<div class="empty">正在读取活动…</div>');
   const panel = platformPanel(d);
   const canAdd = d.sources.some(s => s.platform === platform && supports(s.platform));
-  view.innerHTML = `<div class="view-head"><h2>活动助手</h2><small class="muted">${esc(d.stage || (d.updated ? new Date(d.updated*1000).toLocaleString("zh-CN") : "等待首次读取"))}</small>
+  view.innerHTML = `<div class="view-head"><h2>活动助手</h2><small class="muted" id="ac-stage">${esc(d.stage || (d.updated ? new Date(d.updated*1000).toLocaleString("zh-CN") : "等待首次读取"))}</small>
     <button data-ac="policy">设置</button>
     ${canAdd ? '<button data-ac="edit">添加本平台活动</button>' : ''}
-    <button data-ac="match" ${d.stage?"disabled":""}>匹配全部素材</button><button class="primary" data-ac="refresh" ${d.stage?"disabled":""}>刷新全部平台</button></div>
+    <button data-ac="match" data-ac-busy ${d.stage?"disabled":""}>匹配全部素材</button><button class="primary" data-ac="refresh" data-ac-busy ${d.stage?"disabled":""}>刷新全部平台</button></div>
     <div class="view-body">${panel}</div>`;
   for (const id of ["ac-filter", "ac-search"]) document.getElementById(id)?.addEventListener("input", updateGrid);
 }

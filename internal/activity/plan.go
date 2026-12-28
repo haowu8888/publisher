@@ -15,11 +15,12 @@ import (
 const Off = "off"
 
 type Plan struct {
-	Offer    Campaign
-	Required bool
-	Score    int
-	Note     string
-	Selected bool
+	Offer       Campaign
+	Required    bool
+	Score       int
+	Note        string
+	Selected    bool
+	AddedTopics []string `json:"-"`
 }
 
 type Request struct {
@@ -202,6 +203,9 @@ func (a Campaign) RequiredTopics() []string {
 
 func (p Plan) Describe() string {
 	if p.Note != "" {
+		if p.Offer.Name == "" {
+			return fmt.Sprintf("活动未关联：%s", p.Note)
+		}
 		return fmt.Sprintf("活动「%s」未关联：%s", p.Offer.Name, p.Note)
 	}
 	if p.Required {

@@ -58,7 +58,10 @@ func bjhVideo(ctx context.Context, b *browser.Browser, j Job) error {
 	dismissGuides(page)
 	titleLimit := bjhVideoLimits.Title
 	if j.Activity != nil {
-		titleLimit -= utf8.RuneCountInString(j.Activity.Offer.Topic) + 3
+		for _, topic := range j.Activity.Offer.RequiredTopics() {
+			titleLimit -= utf8.RuneCountInString(topic) + 3
+		}
+		titleLimit = max(titleLimit, 1)
 	}
 	title := fitTitle(m.Title, titleLimit)
 	if err := fill(page, editor, title); err != nil {
@@ -84,7 +87,7 @@ func bjhVideo(ctx context.Context, b *browser.Browser, j Job) error {
 		return err
 	}
 	dismissGuides(page)
-	if err := j.checkActivity(page, `[contenteditable]`); err != nil {
+	if err := j.checkActivity(page, editorSel); err != nil {
 		return err
 	}
 	if j.Mode == store.ModeReview {

@@ -58,7 +58,8 @@ func ReadActivities(ctx context.Context, b *browser.Browser, id string) ([]activ
 	}
 	cfg := campaignPages[id]
 	if cfg.match != "" {
-		got, err := capture(ctx, b, cfg.url, []string{cfg.match}, "", func(g map[string][]string) bool { return len(g[cfg.match]) > 0 })
+		captureCtx := context.WithValue(ctx, statsPlatformKey{}, Get(id))
+		got, err := capture(captureCtx, b, cfg.url, []string{cfg.match}, "", func(g map[string][]string) bool { return len(g[cfg.match]) > 0 })
 		if err != nil {
 			return nil, err
 		}

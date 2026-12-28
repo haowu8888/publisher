@@ -40,6 +40,9 @@ func readBjhActivity(ctx context.Context, b *browser.Browser, a activity.Campaig
 		return "", err
 	}
 	defer page.Close()
+	if Get("baijiahao").pageRedirectedToLogin(page) {
+		return "", ErrNotLoggedIn
+	}
 	res, err := page.Eval(`async (topic)=>{
   const end=Date.now()+10000;
   const ruleStart=/活动介绍|参与方式|活动要求|作品要求/;
@@ -118,13 +121,20 @@ func checkBjhRules(body string, a activity.Campaign) error {
 	return err
 }
 
+var bjhRuleSectionStart = regexp.MustCompile(`活动介绍|参与方式|活动要求|作品要求`)
+
 func verifiedBjhRules(body string, a activity.Campaign) (activity.Campaign, error) {
 	s := bjhRuleSpace.ReplaceAllString(body, "")
-	topic := strings.ReplaceAll(s, "＃", "#")
-	if !strings.Contains(s, bjhRuleSpace.ReplaceAllString(a.Name, "")) || !strings.Contains(topic, "#"+a.Topic) {
+	topic := strings.ToLower(strings.ReplaceAll(s, "＃", "#"))
+	wantTopic := strings.ToLower(a.Topic)
+	if !strings.Contains(strings.ToLower(s), strings.ToLower(bjhRuleSpace.ReplaceAllString(a.Name, ""))) || !strings.Contains(topic, "#"+wantTopic) {
 		return a, errors.New("活动详情里的名称或话题与活动库不一致")
 	}
-	media, remaining, err := bxMediaRules(s)
+	scope := s
+	if loc := bjhRuleSectionStart.FindStringIndex(s); loc != nil {
+		scope = s[loc[0]:]
+	}
+	media, remaining, err := bxMediaRules(scope)
 	if err != nil {
 		return a, err
 	}
@@ -136,11 +146,11 @@ func verifiedBjhRules(body string, a activity.Campaign) (activity.Campaign, erro
 	}
 	for _, line := range strings.FieldsFunc(body, func(r rune) bool { return strings.ContainsRune("\n。！；", r) }) {
 		line = bjhRuleSpace.ReplaceAllString(line, "")
-		if strings.Contains(line, "发布时添加活动话题#"+a.Topic+"#") {
+		if strings.Contains(strings.ToLower(strings.ReplaceAll(line, "＃", "#")), "发布时添加活动话题#"+wantTopic+"#") {
 			return a, nil
 		}
 		for _, m := range bjhTopicAction.FindAllStringSubmatch(line, -1) {
-			if m[1] == a.Topic {
+			if strings.EqualFold(m[1], a.Topic) {
 				return a, nil
 			}
 		}

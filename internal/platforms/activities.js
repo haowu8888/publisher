@@ -23,7 +23,7 @@
       const articleTopic = body.match(/(?:带上|携带|添加)(?:主|活动|指定)?话题\s*#([^#\s]{2,40})#\s*(?:发布|发表)(?:文章|图文)/)?.[1];
       const articleRoute = articleOnly && !!articleTopic &&
         !/(?:必须|先|请先)(?:报名|填写表单)|投稿表单|独家|转授权/.test(body);
-      return {id: String(x.id), name:x.title, rules:body.slice(0, 3200), start:x.startDate/1000, end:x.endDate/1000,
+      return {id: String(x.id), name:x.title, rules:body.slice(0, 3200), start:x.startDate?Math.floor(x.startDate/1000):0, end:x.endDate?Math.floor(x.endDate/1000):0,
         kinds:articleOnly?["article"]:undefined, method:articleRoute?"topic":"manual", rulesChecked:articleRoute,
         participants:x.currentNumber, topic:articleTopic || body.match(/#([^#\s]{2,40})/)?.[1] || ""};
     });
@@ -32,7 +32,7 @@
     await wait(() => document.querySelector(".task-item .join-task"));
     return all(".task-item").map(el => {
       const v = el.__vue__, x = v.task;
-      return {id:String(x.missionId),name:x.title,start:x.startTime/1000,end:x.endTime/1000,
+      return {id:String(x.missionId),name:x.title,start:x.startTime?Math.floor(x.startTime/1000):0,end:x.endTime?Math.floor(x.endTime/1000):0,
         link:new URL(v.$router.resolve(v.taskDetailRoute).href, location.origin).href,
         rules:x.desp, reward:x.awardBrief, participants:x.participantsNum, topic:x.tag,
         blocked:x.videoType!=="VIDEO" ? "不适用普通视频" : "", remaining:Math.max(0,x.maxNum-x.finishNum)};
@@ -45,7 +45,7 @@
       await wait(()=>rows().length);
       return rows().map(a=>{
         const [y,m,d,Y,M,D]=text(a).match(/\d+/g).map(Number);
-        const start=Date.UTC(y,m-1,d,-8)/1000, end=Date.UTC(Y,M-1,D+1,-8)/1000;
+        const start=Math.floor(Date.UTC(y,m-1,d,-8)/1000), end=Math.floor(Date.UTC(Y,M-1,D+1,-8)/1000);
         return {id:a.pathname,name:a.getAttribute("aria-label"),link:a.href,start,end};
       });
     },
@@ -63,7 +63,7 @@
       const end = new Date(); end.setDate(1); end.setMonth(end.getMonth()+1); end.setHours(0,0,0,0);
       return all(".topic-item").filter(x => /视频/.test(text(x))).map(x => {
         const name=text(x.querySelector(".hot-clock-title")).split("（")[0];
-        return {id:name+end.getTime(),name, end:end.getTime()/1000, rules:text(x.querySelector(".hot-topic-type")),
+        return {id:name+end.getTime(),name, end:Math.floor(end.getTime()/1000), rules:text(x.querySelector(".hot-topic-type")),
           reward:text(x.querySelector(".package")),method:"track",joined:/已完成|已领取/.test(text(x))};
       });
     },

@@ -15,7 +15,7 @@ func TestRefreshPlatformPreservesOtherRanking(t *testing.T) {
 	old := Ranking{Fingerprint: Version(v, items), Matches: []Match{{a.ID, 95, "旧活动"}, {b.ID, 92, "其他平台"}}}
 	old = old.Split(v, items)
 	newA := a
-	newA.End = time.Now().Add(24 * time.Hour).Unix()
+	newA.Rules = "仅限开源项目测评"
 	items[0] = newA
 	matches, ok := old.Visible(v, items)
 	if !ok || len(matches) != 1 || matches[0].ID != b.ID || old.Current(v, items) {
@@ -26,5 +26,19 @@ func TestRefreshPlatformPreservesOtherRanking(t *testing.T) {
 	matches, ok = next.Visible(v, items)
 	if !ok || len(matches) != 1 || matches[0].ID != b.ID || !next.Current(v, items) {
 		t.Fatalf("matching results=%+v", matches)
+	}
+}
+
+func TestVersionOfIgnoresDeadlineDrift(t *testing.T) {
+	a := Campaign{ID: "baijiahao/1", Platform: "baijiahao", Name: "视频任务", Topic: "AI", End: time.Now().Add(time.Hour).Unix()}
+	b := a
+	b.End += 60
+	b.Participants = 42
+	if VersionOf([]Campaign{a}) != VersionOf([]Campaign{b}) {
+		t.Fatal("deadline or participant drift should not invalidate ranking fingerprint")
+	}
+	b.Rules = "新增要求"
+	if VersionOf([]Campaign{a}) == VersionOf([]Campaign{b}) {
+		t.Fatal("rule change should invalidate ranking fingerprint")
 	}
 }

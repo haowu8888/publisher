@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,6 +75,9 @@ func publishXiaohongshu(ctx context.Context, b *browser.Browser, j Job) error {
 	for i, tag := range m.Tags {
 		if i == xhsLimits.Tags {
 			break
+		}
+		if j.Activity != nil && j.Activity.Note != "" && slices.ContainsFunc(j.Activity.AddedTopics, func(t string) bool { return strings.EqualFold(t, tag) }) {
+			continue
 		}
 		if j.activityTopic(tag) && j.Activity.Offer.VideoURL() != "" {
 			selected, err := page.Timeout(evalTimeout).Eval(checkTopicJS, `.tiptap.ProseMirror`, tag)
@@ -357,6 +361,7 @@ func xhsVideo(ctx context.Context, b *browser.Browser, j Job) (*rod.Page, error)
 			if err := page.Navigate(xhsPublishURL + "video"); err != nil {
 				return nil, err
 			}
+			page.Timeout(30 * time.Second).WaitLoad()
 		}
 	}
 	return page, startUpload(ctx, page, `input.upload-input`, "creator.xiaohongshu.com/publish", j.Material.VideoPath, `input[placeholder*="填写标题"]`)

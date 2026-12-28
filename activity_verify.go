@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -9,6 +10,8 @@ import (
 	"publisher/internal/activity"
 	"publisher/internal/stats"
 )
+
+var postHashtag = regexp.MustCompile(`[#＃]([\p{L}\p{N}_·-]+)`)
 
 // A visible tag on the published work proves that it survived submission,
 // not that the platform accepted it for a reward.
@@ -18,6 +21,7 @@ func (x *Activities) verifyPosts() {
 		return
 	}
 	works := x.data.stats.Data().Works
+	updated := false
 	err := x.catalog.Change(func(current activity.Catalog) (activity.Catalog, error) {
 		rows := slices.Clone(current.Entries)
 		for i, e := range rows {
@@ -27,6 +31,7 @@ func (x *Activities) verifyPosts() {
 			if matchesPost(works, e) {
 				rows[i].Status = "linked"
 				rows[i].Note = "已在发布作品中核实话题，待确认活动收录"
+				updated = true
 			}
 		}
 		current.Entries = rows
@@ -34,6 +39,10 @@ func (x *Activities) verifyPosts() {
 	})
 	if err != nil {
 		log.Println("verify activity:", err)
+		return
+	}
+	if updated {
+		x.notify()
 	}
 }
 
@@ -41,16 +50,19 @@ func matchesPost(works map[string]*stats.Work, e activity.Entry) bool {
 	if e.Topic == "" || e.Material == "" {
 		return false
 	}
+	wantKind := string(e.Kind)
+	if wantKind == "" {
+		wantKind = "video"
+	}
 	for _, w := range works {
-		if w.Platform != e.Platform || w.MaterialID != e.Material || w.Kind != "video" {
+		if w.Platform != e.Platform || w.MaterialID != e.Material || w.Kind != wantKind {
 			continue
 		}
 		if w.PublishedAt.Before(time.Unix(e.At, 0).Add(-time.Hour)) {
 			continue
 		}
-		fields := strings.FieldsFunc(w.Title+" "+w.Text, func(r rune) bool { return strings.ContainsRune(" \t\r\n，。", r) })
-		for _, word := range fields {
-			if strings.TrimSuffix(word, "#") == "#"+e.Topic {
+		for _, m := range postHashtag.FindAllStringSubmatch(w.Title+" "+w.Text, -1) {
+			if strings.EqualFold(m[1], e.Topic) {
 				return true
 			}
 		}

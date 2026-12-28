@@ -101,7 +101,9 @@ func (x *Activities) analyzeKind(run activityAnalysis, kind store.Kind, job acti
 		if len(items) == 0 {
 			continue
 		}
-		result, err := activity.Assess(context.Background(), run.ask, activity.Batch{Items: items, Videos: batch})
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		result, err := activity.Assess(ctx, run.ask, activity.Batch{Items: items, Videos: batch})
+		cancel()
 		if err != nil {
 			return err
 		}
@@ -136,6 +138,7 @@ func (x *Activities) storeRanks(result map[string]activity.Ranking) error {
 		for id, rank := range result {
 			c.Matches[id] = c.Matches[id].Merge(rank)
 		}
+		x.pruneMatches(&c)
 		return c, nil
 	})
 }
@@ -194,27 +197,65 @@ func (x *Activities) ensureMatch(ctx context.Context, c activity.Catalog, r acti
 	return x.storeRanks(result)
 }
 
+const maxActivityEntries = 500
+
 func (q activityQueue) Log(e activity.Entry) error {
-	return q.x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+	err := q.x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
 		out := slices.DeleteFunc(slices.Clone(c.Entries), func(old activity.Entry) bool { return old.Task == e.Task })
-		c.Entries = append(out, e)
+		out = append(out, e)
+		if len(out) > maxActivityEntries {
+			out = pruneEntries(out, maxActivityEntries)
+		}
+		c.Entries = out
 		return c, nil
 	})
+	if err == nil {
+		q.x.notify()
+	}
+	return err
+}
+
+func pruneEntries(entries []activity.Entry, limit int) []activity.Entry {
+	drop := len(entries) - limit
+	if drop <= 0 {
+		return entries
+	}
+	out := make([]activity.Entry, 0, limit)
+	for _, e := range entries {
+		pending := e.Status == "submitted" || e.Status == "linked" || e.Status == "review"
+		if drop > 0 && !pending {
+			drop--
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 func mediaCheck(ctx context.Context, path string, a activity.Campaign) error {
 	if a.Aspect == "" && a.MinSeconds == 0 && a.MaxSeconds == 0 {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", path)
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0",
+		"-show_entries", "stream=width,height:stream_tags=rotate:stream_side_data=rotation:format=duration",
+		"-of", "json", path)
 	hideProbe(cmd)
 	raw, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("无法核实视频时长和画幅：%w", err)
 	}
+	return checkMediaJSON(raw, a)
+}
+
+func checkMediaJSON(raw []byte, a activity.Campaign) error {
 	var data struct {
-		Streams []struct{ Width, Height int }
-		Format  struct{ Duration string }
+		Streams []struct {
+			Width        int
+			Height       int
+			Tags         struct{ Rotate string }
+			SideDataList []struct{ Rotation int } `json:"side_data_list"`
+		}
+		Format struct{ Duration string }
 	}
 	if err := json.Unmarshal(raw, &data); err != nil {
 		return err
@@ -226,18 +267,41 @@ func mediaCheck(ctx context.Context, path string, a activity.Campaign) error {
 	if err != nil {
 		return err
 	}
-	s := data.Streams[0]
 	if d < float64(a.MinSeconds) || a.MaxSeconds > 0 && d > float64(a.MaxSeconds) {
 		return errors.New("视频时长不符合活动要求")
 	}
-	aspect := "方形"
-	if s.Width > s.Height {
-		aspect = "横屏"
-	} else if s.Width < s.Height {
-		aspect = "竖屏"
+	s := data.Streams[0]
+	rot := 0
+	if s.Tags.Rotate != "" {
+		rot, _ = strconv.Atoi(s.Tags.Rotate)
 	}
+	if rot == 0 {
+		for _, sd := range s.SideDataList {
+			if sd.Rotation != 0 {
+				rot = sd.Rotation
+				break
+			}
+		}
+	}
+	aspect := videoAspect(s.Width, s.Height, rot)
 	if a.Aspect != "" && a.Aspect != aspect {
 		return errors.New("活动要求" + a.Aspect)
 	}
 	return nil
+}
+
+func videoAspect(width, height, rotation int) string {
+	if rotation < 0 {
+		rotation = -rotation
+	}
+	if rotation%180 == 90 {
+		width, height = height, width
+	}
+	if width > height {
+		return "横屏"
+	}
+	if width < height {
+		return "竖屏"
+	}
+	return "方形"
 }

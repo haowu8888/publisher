@@ -42,4 +42,16 @@ func TestChannelActivitySelectsExactOrganizer(t *testing.T) {
 	if err != nil || !strings.Contains(selected.Value.Str(), "科普协会") {
 		t.Fatalf("unexpected selection: %v %v", selected, err)
 	}
+	// Searching an unmatched term when the list is empty must settle quickly without timing out.
+	if _, err := page.Eval(`()=>{
+  const root=document.querySelector("wujie-app").shadowRoot;
+  root.querySelectorAll(".activity-item").forEach(el=>el.remove());
+  root.querySelector("input").value="";
+ }`); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := page.Eval(channelEventsScript, []string{"冷门不存在词"}, nil)
+	if err != nil || empty.Value.Str() != "[]" {
+		t.Fatalf("empty search should return []: got=%v err=%v", empty, err)
+	}
 }

@@ -15,7 +15,35 @@ import (
 	"publisher/internal/store"
 )
 
-func (x *Activities) setStage(s string) { x.mu.Lock(); defer x.mu.Unlock(); x.stage = s }
+func (x *Activities) setStage(s string) {
+	x.mu.Lock()
+	x.stage = s
+	x.mu.Unlock()
+	x.notify()
+}
+
+func (x *Activities) noteRefreshResult(err error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if err == nil {
+		x.backoff = 0
+		x.nextRefresh = time.Time{}
+		return
+	}
+	const minBackoff = 15 * time.Minute
+	if x.backoff < minBackoff {
+		x.backoff = minBackoff
+	} else {
+		x.backoff = min(x.backoff*2, activity.Interval)
+	}
+	x.nextRefresh = time.Now().Add(x.backoff)
+}
+
+func (x *Activities) canAutoRefresh(now time.Time) bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.stage == "" && !now.Before(x.nextRefresh)
+}
 
 func (x *Activities) watch() {
 	const checkEvery = time.Minute
@@ -25,6 +53,9 @@ func (x *Activities) watch() {
 			continue
 		}
 		if time.Since(time.Unix(c.Updated, 0)) >= activity.Interval {
+			if !x.canAutoRefresh(time.Now()) {
+				continue
+			}
 			if err := x.Refresh(); err != nil {
 				log.Println("activities:", err)
 			}
@@ -42,8 +73,10 @@ func (x *Activities) Refresh() error {
 	if x.data.tasksBusy() {
 		return errors.New("发布中，请等待本轮结束")
 	}
-	return x.launch("准备读取活动", func() error {
-		if err := x.scan(x.ids(), true); err != nil {
+	return x.launch("准备读取活动", "", func() error {
+		err := x.scan(x.ids(), true)
+		x.noteRefreshResult(err)
+		if err != nil {
 			return err
 		}
 		return x.analyze(matchScope{})
@@ -51,7 +84,7 @@ func (x *Activities) Refresh() error {
 }
 
 func (x *Activities) Match(id string) error {
-	return x.launch("正在匹配素材", func() error { return x.analyze(matchScope{material: id}) })
+	return x.launch("正在匹配素材", "", func() error { return x.analyze(matchScope{material: id}) })
 }
 
 func (x *Activities) RefreshPlatform(id string) error {
@@ -65,14 +98,14 @@ func (x *Activities) RefreshPlatform(id string) error {
 	if x.data.tasksBusy() {
 		return errors.New("发布中，请等待本轮结束")
 	}
-	return x.launch("读取活动 · "+src.Name, func() error { return x.scan([]string{id}, false) })
+	return x.launch("读取活动 · "+src.Name, id, func() error { return x.scan([]string{id}, false) })
 }
 
 func (x *Activities) MatchPlatform(id string) error {
 	if err := x.checkActivityPlatform(id); err != nil {
 		return err
 	}
-	return x.launch("匹配活动 · "+platforms.ActivitySource(id).Name,
+	return x.launch("匹配活动 · "+platforms.ActivitySource(id).Name, id,
 		func() error { return x.analyze(matchScope{platform: id}) })
 }
 
@@ -83,35 +116,39 @@ func (x *Activities) checkActivityPlatform(id string) error {
 	return nil
 }
 
-func (x *Activities) launch(stage string, run func() error) error {
+func (x *Activities) launch(stage, platform string, run func() error) error {
 	x.mu.Lock()
-	defer x.mu.Unlock()
 	if x.stage != "" {
+		x.mu.Unlock()
 		return errors.New("活动助手正在处理，请稍候")
 	}
 	x.stage = stage
+	x.mu.Unlock()
+	x.notify()
 	go func() {
-		defer x.setStage("")
 		err := run()
 		if err != nil {
 			log.Println("activity:", err)
 		}
 		save := x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
 			c.Error = ""
+			c.ErrorPlatform = ""
 			if err != nil {
 				c.Error = err.Error()
+				c.ErrorPlatform = platform
 			}
 			return c, nil
 		})
 		if save != nil {
 			log.Println("activity save:", save)
 		}
+		x.setStage("")
 	}()
 	return nil
 }
 
 func (x *Activities) scan(ids []string, full bool) error {
-	ctx, cancel, done, ok := x.data.start()
+	ctx, release, ok := x.data.startBrowser()
 	if !ok {
 		return errors.New("正在读取作品数据，请稍后刷新活动")
 	}
@@ -120,12 +157,7 @@ func (x *Activities) scan(ids []string, full bool) error {
 		if opened && !x.data.tasksBusy() && !x.data.store.Settings().KeepBrowser {
 			x.data.browser.Close()
 		}
-		cancel()
-		x.data.mu.Lock()
-		x.data.running, x.data.cancel, x.data.done = false, nil, nil
-		x.data.mu.Unlock()
-		close(done)
-		StatsUpdated.Broadcast(x.data.Info())
+		release()
 	}()
 	for _, id := range ids {
 		if !platforms.ScansActivities(id) {
@@ -164,26 +196,51 @@ func (x *Activities) scan(ids []string, full bool) error {
 }
 
 func (x *Activities) channelQueries() map[store.Kind][]string {
+	const maxQueries = 8
 	sc := x.data.store.Schedule()
 	result := map[store.Kind][]string{}
 	pending := schedule.Pending(x.data.store, sc)
+	add := func(tags []string, tag string) []string {
+		tag = strings.TrimSpace(tag)
+		if tag == "" || len(tags) >= maxQueries || slices.ContainsFunc(tags, func(v string) bool { return strings.EqualFold(v, tag) }) {
+			return tags
+		}
+		return append(tags, tag)
+	}
 	for _, kind := range store.Kinds {
 		if !slices.Contains(sc.Platforms[kind], "weixin-channels") {
 			continue
 		}
-		tags := []string{"AI", "人工智能"}
-		at := slices.IndexFunc(pending, func(m store.Material) bool { return m.Kind == kind })
-		if at >= 0 {
-			for _, tag := range pending[at].Tags {
-				tag = strings.TrimSpace(tag)
-				if tag != "" && !slices.ContainsFunc(tags, func(v string) bool { return strings.EqualFold(v, tag) }) {
-					tags = append(tags, tag)
-				}
+		var tags []string
+		for _, m := range pending {
+			if m.Kind != kind {
+				continue
 			}
+			for _, tag := range m.Tags {
+				tags = add(tags, tag)
+			}
+		}
+		for _, fallback := range []string{"AI", "人工智能"} {
+			tags = add(tags, fallback)
 		}
 		result[kind] = tags
 	}
 	return result
+}
+
+func syncCustomOfficial(saved, fresh activity.Campaign) activity.Campaign {
+	saved.Participants = fresh.Participants
+	saved.Remaining = fresh.Remaining
+	saved.Joined = fresh.Joined
+	saved.Blocked = fresh.Blocked
+	saved.OfficialOpen = fresh.OfficialOpen
+	if fresh.PublishURL != "" {
+		saved.PublishURL = fresh.PublishURL
+	}
+	if !saved.OpenEnded && fresh.End > 0 {
+		saved.End = fresh.End
+	}
+	return saved
 }
 
 func (x *Activities) merge(src activity.Source, items []activity.Campaign) error {
@@ -193,11 +250,27 @@ func (x *Activities) merge(src activity.Source, items []activity.Campaign) error
 		if src.Error != "" {
 			return c, nil
 		}
+		freshByID := make(map[string]activity.Campaign, len(items))
+		for _, item := range items {
+			freshByID[item.ID] = item
+		}
 		kept := []activity.Campaign{}
 		seen := map[string]bool{}
 		for _, a := range c.Items {
-			keepHidden := c.Ignored[a.ID] && !slices.ContainsFunc(items, func(item activity.Campaign) bool { return item.ID == a.ID && item.Active(src.Checked) })
-			if a.Custom || a.Platform != src.Platform || keepHidden {
+			if a.Platform != src.Platform {
+				kept = append(kept, a)
+				seen[a.ID] = true
+				continue
+			}
+			if a.Custom {
+				if fresh, ok := freshByID[a.ID]; ok && !strings.HasPrefix(a.ID, "custom/") {
+					a = syncCustomOfficial(a, fresh)
+				}
+				kept = append(kept, a)
+				seen[a.ID] = true
+				continue
+			}
+			if fresh, ok := freshByID[a.ID]; c.Ignored[a.ID] && (!ok || !fresh.Active(src.Checked)) {
 				kept = append(kept, a)
 				seen[a.ID] = true
 			}
@@ -208,6 +281,8 @@ func (x *Activities) merge(src activity.Source, items []activity.Campaign) error
 			}
 		}
 		c.Items = kept
+		c.Matches = maps.Clone(c.Matches)
+		x.pruneMatches(&c)
 		return c, nil
 	})
 }

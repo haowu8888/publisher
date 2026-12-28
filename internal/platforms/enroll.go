@@ -124,10 +124,11 @@ func (j Job) checkActivity(page *rod.Page, selector string) error {
 }
 
 const checkTopicJS = `(selector,tag)=>{
- const clean=s=>s.replace(/[\u200b#]/g,"").trim();
+ const clean=s=>s.replace(/[\u200b#＃]/g,"").trim().toLowerCase();
+ const target=clean(tag);
  const nodes=[document,` + chRoot + `].filter(Boolean).flatMap(root=>[...root.querySelectorAll(selector)]).filter(x=>x.getClientRects().length);
  return nodes.some(el=>[el,...el.querySelectorAll("span,a,[contenteditable=false]")].some(x=>
-  clean(x.textContent)===tag));
+  clean(x.textContent)===target));
 }`
 
 func (j Job) activityTopic(tag string) bool {

@@ -74,12 +74,30 @@ func Version(v Video, items []Campaign) string {
 	return fingerprint([]any{v, VersionOf(items), prompt})
 }
 
+type matchOffer struct {
+	ID        string       `json:"id"`
+	Platform  string       `json:"platform"`
+	Name      string       `json:"name"`
+	Organizer string       `json:"organizer,omitempty"`
+	Topic     string       `json:"topic,omitempty"`
+	Rules     string       `json:"rules,omitempty"`
+	Reward    string       `json:"reward,omitempty"`
+	Kinds     []store.Kind `json:"kinds,omitempty"`
+}
+
 func VersionOf(items []Campaign) string {
-	stable := slices.Clone(items)
-	for i := range stable {
-		stable[i].Participants = 0
-		stable[i].Remaining = nil
-		stable[i].Joined = false
+	stable := make([]matchOffer, len(items))
+	for i, a := range items {
+		stable[i] = matchOffer{
+			ID:        a.ID,
+			Platform:  a.Platform,
+			Name:      a.Name,
+			Organizer: a.Organizer,
+			Topic:     a.Topic,
+			Rules:     a.Rules,
+			Reward:    a.Reward,
+			Kinds:     a.Kinds,
+		}
 	}
 	return fingerprint(stable)
 }

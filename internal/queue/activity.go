@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
+	"strings"
 	"time"
 
 	"publisher/internal/activity"
 	"publisher/internal/platforms"
+	"publisher/internal/promo"
 	"publisher/internal/store"
 )
 
@@ -48,6 +51,7 @@ func chooseActivity(j platforms.Job, plans []activity.Plan, check func(activity.
 		j.Report(plan.Describe())
 		candidate := j.Material
 		if plan.Note == "" {
+			plan.AddedTopics = addedTopics(j.Material.Tags, plan.Offer)
 			candidate.Tags = plan.Tags(candidate.Tags)
 			if err := check(plan, candidate); err != nil {
 				plan.Note = err.Error()
@@ -69,8 +73,21 @@ func chooseActivity(j platforms.Job, plans []activity.Plan, check func(activity.
 	return j, skipped
 }
 
+func addedTopics(existing []string, a activity.Campaign) []string {
+	if a.Method == activity.ChannelEvent {
+		return nil
+	}
+	var added []string
+	for _, topic := range a.RequiredTopics() {
+		if !slices.ContainsFunc(existing, func(t string) bool { return strings.EqualFold(strings.Trim(t, "#"), topic) }) {
+			added = append(added, topic)
+		}
+	}
+	return added
+}
+
 func (q *Queue) prepareActivity(ctx context.Context, target *platforms.Platform, p activity.Plan, m store.Material, mode store.Mode) error {
-	if target.ID == "baijiahao" && !p.Offer.Custom && q.store.Settings().Promo.Platforms[target.ID] {
+	if target.ID == "baijiahao" && !p.Offer.Custom && promo.Enabled(q.store.Settings().Promo, target.ID) {
 		return errors.New("活动要求无营销推广，该平台已启用引流语")
 	}
 	if err := target.Allow(m, mode); err != nil {
@@ -88,6 +105,9 @@ func (q *Queue) activityResult(t store.Task, d delivery, plan activity.Plan, err
 		// A failed log write cannot make an already published task retryable.
 		return d.note + "（活动记录保存失败：" + saveErr.Error() + "）", err
 	}
+	if e.Name == "" {
+		return d.note + "（" + e.Note + "）", err
+	}
 	return d.note + "（" + e.Name + " · " + e.Note + "）", err
 }
 
@@ -100,7 +120,7 @@ func outcome(t store.Task, p activity.Plan, err error) activity.Entry {
 		e.Status, e.Note = "failed", err.Error()
 	case p.Note != "":
 		e.Status, e.Note = "skipped", p.Note
-	case t.Mode == store.ModeReview:
+	case t.Mode == store.ModeReview && p.Selected:
 		e.Status, e.Note = "review", "等待人工提交"
 	case p.Selected:
 		e.Status, e.Note = "submitted", "已带活动话题，待平台确认"

@@ -1,6 +1,6 @@
 // Application entry point: coordinates view navigation, delegated DOM actions
 // and Go backend event subscriptions across the page modules.
-import { activityClick, loadActivities, renderActivities } from "./activity";
+import { activityClick, applyActivities, loadActivities, renderActivities } from "./activity";
 import { onFileDrop } from "mygo-runtime";
 import { check, checkAll, login, loginAll, renderAccounts } from "./accounts";
 import { drawDaily, patchStatsProgress, refreshStats, renderData, statsTableMarkup } from "./data";
@@ -98,7 +98,7 @@ function render() {
   });
   if (focusedId) {
     const inp = document.querySelector<HTMLInputElement>(`#${focusedId}`);
-    if (inp && (focusedId === "stats-search" || focusedId === "r-search" || focusedId === "mat-search")) {
+    if (inp && (focusedId === "stats-search" || focusedId === "r-search" || focusedId === "mat-search" || focusedId === "ac-search")) {
       inp.focus();
       if (selStart != null) inp.setSelectionRange(selStart, selStart);
     }
@@ -248,6 +248,10 @@ events.radarProgress.on((p) => {
 events.radarUpdated.on((info) => {
   const progressOnly = takeRadar(info);
   if (state.view === "topics" && !(progressOnly && updateRadarStatus())) render();
+});
+
+events.activitiesUpdated.on((info) => {
+  applyActivities(info);
 });
 
 events.updateChanged.on((u) => {
