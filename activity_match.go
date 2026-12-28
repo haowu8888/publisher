@@ -24,7 +24,11 @@ func (x *Activities) pending(c activity.Catalog, only string) []activity.Video {
 		byKind[kind] = activity.CandidatesFor(c, sc.Platforms[kind], kind)
 	}
 	var pending []activity.Video
-	for _, m := range x.data.store.Materials() {
+	materials := x.data.store.Materials()
+	if only == "" {
+		materials = schedule.Pending(x.data.store, sc)
+	}
+	for _, m := range materials {
 		if len(byKind[m.Kind]) == 0 || only != "" && m.ID != only || only == "" && !m.ScheduledAt.IsZero() {
 			continue
 		}
@@ -59,7 +63,7 @@ func (x *Activities) analyze(only string) error {
 }
 
 func (x *Activities) analyzeKind(ask activity.Analyze, kind store.Kind, job activity.Batch) error {
-	const batchSize = 10
+	const batchSize = 3
 	done := 0
 	for batch := range slices.Chunk(job.Videos, batchSize) {
 		done += len(batch)

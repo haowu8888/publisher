@@ -3,6 +3,8 @@ package activity
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -113,5 +115,26 @@ func TestArticleUsesArticleCampaigns(t *testing.T) {
 	plans := c.Plans(Request{Video: m, Platform: a.Platform, Platforms: ids, Now: now})
 	if len(plans) != 1 || plans[0].Offer.ID != a.ID || !slices.Equal(plans[0].Tags([]string{"科普"}), []string{"科普"}) {
 		t.Fatalf("article plans: %+v", plans)
+	}
+}
+
+func TestAssessMatchesPlatformsSeparately(t *testing.T) {
+	job := Batch{Videos: []Video{{ID: "v", Kind: store.KindVideo}}, Items: []Campaign{
+		{ID: "x1", Platform: "xiaohongshu"}, {ID: "w1", Platform: "weixin-channels"},
+	}}
+	ask := func(ctx context.Context, system, input string, out any) error {
+		var payload struct{ Campaigns []struct{ ID string } }
+		if err := json.Unmarshal([]byte(input), &payload); err != nil {
+			return err
+		}
+		if len(payload.Campaigns) != 1 {
+			return errors.New("expected one platform per call")
+		}
+		row := fmt.Sprintf(`{"results":[{"video":"v","matches":[{"id":%q,"score":80,"reason":"适用"}]}]}`, payload.Campaigns[0].ID)
+		return json.Unmarshal([]byte(row), out)
+	}
+	results, err := Assess(context.Background(), ask, job)
+	if err != nil || len(results["v"].Matches) != 2 || results["v"].Fingerprint != Version(job.Videos[0], job.Items) {
+		t.Fatalf("combined ranking=%+v err=%v", results, err)
 	}
 }

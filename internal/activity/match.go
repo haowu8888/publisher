@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"publisher/internal/store"
@@ -95,6 +96,75 @@ func Assess(ctx context.Context, ask Analyze, job Batch) (map[string]Ranking, er
 	if ask == nil {
 		return nil, errors.New("请在选题设置中配置打分模型")
 	}
+	groups := campaignGroups(job.Items)
+	if len(groups) <= 1 {
+		return assessGroup(ctx, ask, job)
+	}
+	results := make([]map[string]Ranking, len(groups))
+	failures := make([]error, len(groups))
+	var work sync.WaitGroup
+	// Keep requests small even as a creator's activity catalog grows.
+	// Every group is still evaluated and merged for each material.
+	const concurrentRequests = 4
+	inFlight := make(chan struct{}, concurrentRequests)
+	for i, g := range groups {
+		work.Go(func() {
+			select {
+			case inFlight <- struct{}{}:
+				defer func() { <-inFlight }()
+			case <-ctx.Done():
+				failures[i] = ctx.Err()
+				return
+			}
+			results[i], failures[i] = assessGroup(ctx, ask, Batch{Items: g, Videos: job.Videos})
+			if failures[i] != nil {
+				failures[i] = fmt.Errorf("%s 活动匹配：%w", g[0].Platform, failures[i])
+			}
+		})
+	}
+	work.Wait()
+	if err := errors.Join(failures...); err != nil {
+		return nil, err
+	}
+	return job.merge(results), nil
+}
+
+func campaignGroups(items []Campaign) [][]Campaign {
+	groups := [][]Campaign{}
+	index := map[string]int{}
+	for _, a := range items {
+		pos, ok := index[a.Platform]
+		if !ok {
+			pos = len(groups)
+			index[a.Platform] = pos
+			groups = append(groups, []Campaign{})
+		}
+		groups[pos] = append(groups[pos], a)
+	}
+	const campaignsPerRequest = 32
+	batches := [][]Campaign{}
+	for _, group := range groups {
+		for batch := range slices.Chunk(group, campaignsPerRequest) {
+			batches = append(batches, batch)
+		}
+	}
+	return batches
+}
+
+func (b Batch) merge(results []map[string]Ranking) map[string]Ranking {
+	all := make(map[string]Ranking, len(b.Videos))
+	for _, v := range b.Videos {
+		matches := []Match{}
+		for _, r := range results {
+			matches = append(matches, r[v.ID].Matches...)
+		}
+		slices.SortStableFunc(matches, func(a, b Match) int { return b.Score - a.Score })
+		all[v.ID] = Ranking{Version(v, b.Items), matches}
+	}
+	return all
+}
+
+func assessGroup(ctx context.Context, ask Analyze, job Batch) (map[string]Ranking, error) {
 	offers := make([]map[string]string, 0, len(job.Items))
 	for _, a := range job.Items {
 		offers = append(offers, map[string]string{"id": a.ID, "platform": a.Platform, "title": a.Name, "organizer": a.Organizer, "topic": a.Topic, "rules": a.Rules, "reward": a.Reward})
