@@ -11,15 +11,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"publisher/internal/fileutil"
 	"publisher/internal/store"
-)
-
-const (
-	Interval = 6 * time.Hour
-	Day      = 24 * time.Hour
 )
 
 type Campaign struct {

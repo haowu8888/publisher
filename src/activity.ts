@@ -254,7 +254,7 @@ export function activityField(m:Material){
   const list=d?.sources.filter(s=>scheduled.includes(s.platform) && (m.kind==="article" ? supportsArticle(s.platform) : supports(s.platform)))??[];
   if (!list.length) return "";
   const matches=d?.matches[m.id]??[];
-  const summary=matches.length?`${matches.length} 个候选活动`:d?.matches[m.id]?"暂无符合条件的活动":d?.policy.enabled?"待匹配活动":"自动参与已关闭";
+  const summary=matches.length?`${matches.length} 个候选活动`:d?.matches[m.id]?"暂无符合条件的活动":d?.policy.enabled?"尚未手动匹配":"自动参与已关闭";
   return `<div class="field" id="material-activities"><label>活动参与</label><details class="ac-material"><summary>${summary} · ${Object.values(m.activities??{}).filter(x=>x&&x!=="off").length} 个平台已指定</summary>
     <small class="muted">自动模式匹配失败仍会正常发布。手动指定的活动未关联成功时停止提交。只调整该平台发布时的话题。</small>
     ${list.map(s=>{

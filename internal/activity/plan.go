@@ -132,7 +132,7 @@ func (c Catalog) automaticIssue(a Campaign, now time.Time) string {
 		return a.RuleNote
 	}
 	src := c.Sources[a.Platform]
-	if src.Error != "" || now.Sub(time.Unix(src.Checked, 0)) > Day {
+	if src.Error != "" || src.Checked == 0 {
 		return "活动信息待刷新"
 	}
 	if a.Platform == "weixin-channels" && a.Method == ChannelEvent && a.OfficialOpen {

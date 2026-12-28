@@ -1,7 +1,7 @@
 package main
 
 import (
-	"errors"
+	"context"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -115,18 +115,46 @@ func TestMergeSyncsEditedOfficialCampaign(t *testing.T) {
 	}
 }
 
-func TestAutoRefreshBackoff(t *testing.T) {
-	x := &Activities{}
-	if !x.canAutoRefresh(time.Now()) {
-		t.Fatal("initial auto refresh should be allowed")
+func TestPlansUsesCacheWithoutCallingModel(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "data.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	x.noteRefreshResult(errors.New("network"))
-	if x.canAutoRefresh(time.Now()) {
-		t.Fatal("failed refresh should activate backoff")
+	if _, err := s.UpdateSchedule(func(sc *store.Schedule) {
+		sc.Platforms = map[store.Kind][]string{store.KindVideo: {"baijiahao"}}
+	}); err != nil {
+		t.Fatal(err)
 	}
-	x.noteRefreshResult(nil)
-	if !x.canAutoRefresh(time.Now()) {
-		t.Fatal("successful refresh should clear backoff")
+	ms, err := s.AddMaterials(store.Material{Kind: store.KindVideo, Title: "测试视频"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := activity.Open(filepath.Join(dir, "activities.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+		c.Policy.Enabled = true
+		c.Sources["baijiahao"] = activity.Source{Platform: "baijiahao", Checked: now.Add(-72 * time.Hour).Unix()}
+		c.Items = []activity.Campaign{{
+			ID: "baijiahao/1", Platform: "baijiahao", Name: "视频任务", Topic: "AI",
+			Method: "topic", RulesChecked: true, End: now.Add(48 * time.Hour).Unix(),
+		}}
+		return c, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// radar is nil: if Plans tried to call the scoring model, it would panic.
+	q := activityQueue{x: &Activities{data: &Data{store: s}, catalog: catalog}}
+	plans := q.Plans(context.Background(), store.Task{MaterialID: ms[0].ID, Platform: "baijiahao", Kind: store.KindVideo})
+	if len(plans) != 0 {
+		t.Fatalf("uncached material should not invoke model or fabricate plans, got %+v", plans)
+	}
+	// Cached campaign checked > 24h ago must still remain available until its deadline.
+	if reason := catalog.Read().Availability(catalog.Read().Items[0], now); reason != "" {
+		t.Fatalf("cached campaign older than 24h should stay valid before deadline: %s", reason)
 	}
 }
 

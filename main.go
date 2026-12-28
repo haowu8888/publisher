@@ -89,7 +89,6 @@ func main() {
 	mygo.Bind(campaigns)
 	campaigns.watchReads()
 	q.SetCampaigns(activityQueue{campaigns})
-	go campaigns.watch()
 	go rad.schedule()
 	go rad.serve()
 	go q.PruneShots()

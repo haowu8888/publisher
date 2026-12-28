@@ -22,65 +22,11 @@ func (x *Activities) setStage(s string) {
 	x.notify()
 }
 
-func (x *Activities) noteRefreshResult(err error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	if err == nil {
-		x.backoff = 0
-		x.nextRefresh = time.Time{}
-		return
-	}
-	const minBackoff = 15 * time.Minute
-	if x.backoff < minBackoff {
-		x.backoff = minBackoff
-	} else {
-		x.backoff = min(x.backoff*2, activity.Interval)
-	}
-	x.nextRefresh = time.Now().Add(x.backoff)
-}
-
-func (x *Activities) canAutoRefresh(now time.Time) bool {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	return x.stage == "" && !now.Before(x.nextRefresh)
-}
-
-func (x *Activities) watch() {
-	const checkEvery = time.Minute
-	for range time.Tick(checkEvery) {
-		c := x.catalog.Read()
-		if !c.Policy.Enabled || x.data.tasksBusy() || len(x.ids()) == 0 {
-			continue
-		}
-		if time.Since(time.Unix(c.Updated, 0)) >= activity.Interval {
-			if !x.canAutoRefresh(time.Now()) {
-				continue
-			}
-			if err := x.Refresh(); err != nil {
-				log.Println("activities:", err)
-			}
-			continue
-		}
-		if c.Error == "" && x.pending(c, matchScope{}) != nil {
-			if err := x.Match(""); err != nil {
-				log.Println("activities:", err)
-			}
-		}
-	}
-}
-
 func (x *Activities) Refresh() error {
 	if x.data.tasksBusy() {
 		return errors.New("发布中，请等待本轮结束")
 	}
-	return x.launch("准备读取活动", "", func() error {
-		err := x.scan(x.ids(), true)
-		x.noteRefreshResult(err)
-		if err != nil {
-			return err
-		}
-		return x.analyze(matchScope{})
-	})
+	return x.launch("准备读取活动", "", func() error { return x.scan(x.ids(), true) })
 }
 
 func (x *Activities) Match(id string) error {

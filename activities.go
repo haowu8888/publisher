@@ -20,13 +20,11 @@ import (
 var ActivitiesUpdated = mygo.NewEvent[ActivityInfo]("activitiesUpdated")
 
 type Activities struct {
-	catalog     *activity.Store
-	data        *Data
-	radar       *radar.Radar
-	mu          sync.Mutex
-	stage       string
-	nextRefresh time.Time
-	backoff     time.Duration
+	catalog *activity.Store
+	data    *Data
+	radar   *radar.Radar
+	mu      sync.Mutex
+	stage   string
 }
 
 type ActivityInfo struct {

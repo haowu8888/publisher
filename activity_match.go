@@ -156,16 +156,6 @@ func (q activityQueue) Plans(ctx context.Context, t store.Task) []activity.Plan 
 	if !slices.Contains(ids, t.Platform) && m.Activities[t.Platform] == "" {
 		return nil
 	}
-	if c.Policy.Enabled && m.Activities[t.Platform] == "" {
-		if !slices.ContainsFunc(activity.CandidatesFor(c, ids, m.Kind), func(a activity.Campaign) bool { return a.Platform == t.Platform }) {
-			return nil
-		}
-		r := activity.Request{Video: m, Platform: t.Platform, Platforms: ids}
-		if err := x.ensureMatch(ctx, c, r); err != nil {
-			return []activity.Plan{{Note: "活动匹配失败：" + err.Error()}}
-		}
-		c = x.catalog.Read()
-	}
 	r := activity.Request{Video: m, Platform: t.Platform, Platforms: ids, Now: time.Now()}
 	plans := c.Plans(r)
 	for i := range plans {
@@ -177,24 +167,6 @@ func (q activityQueue) Plans(ctx context.Context, t store.Task) []activity.Plan 
 		}
 	}
 	return plans
-}
-
-func (x *Activities) ensureMatch(ctx context.Context, c activity.Catalog, r activity.Request) error {
-	m := r.Video
-	v := activity.Summary(m)
-	items := activity.CandidatesFor(c, []string{r.Platform}, m.Kind)
-	if len(items) == 0 || c.Matches[m.ID].Current(v, items) {
-		return nil
-	}
-	model := x.radar.Settings().Model("scoring")
-	if model == nil {
-		return errors.New("未配置选题打分模型")
-	}
-	result, err := activity.Assess(ctx, activity.Analyze(radar.NewAsker(*model)), activity.Batch{Items: items, Videos: []activity.Video{v}})
-	if err != nil {
-		return err
-	}
-	return x.storeRanks(result)
 }
 
 const maxActivityEntries = 500
