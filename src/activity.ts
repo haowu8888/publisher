@@ -1,15 +1,18 @@
 import { Activities, Library, type ActivityInfo, type Campaign, type Material } from "./mygo";
-import { ask, navigateTo, putMaterial, state, toast, triggerRender, view } from "./state";
+import { ask, navigateTo, platformName, putMaterial, state, toast, triggerRender, view } from "./state";
 import { esc } from "./util";
 import { campaignDialog, policyDialog } from "./activityForm";
 import "./activity.css";
 
 let data: ActivityInfo | undefined;
+const overviewTab = "all";
 const platformPreference = "activities.platform";
-let platform = localStorage.getItem(platformPreference) ?? "";
+let platform = localStorage.getItem(platformPreference) ?? overviewTab;
 let section = "catalog";
 const filters = new Map<string, { query: string; filter: string }>();
 const currentFilters = () => filters.get(platform) ?? { query: "", filter: "eligible" };
+const isOverview = () => platform === overviewTab;
+const currentItems = (d: ActivityInfo) => isOverview() ? d.items : d.items.filter(a => a.platform === platform);
 const now = () => Date.now() / 1000;
 const active = (a: Campaign) => a.start <= now() && (!a.end || now() < a.end);
 const date = (s: number) => new Date(s * 1000).toLocaleDateString("zh-CN");
@@ -67,7 +70,7 @@ function candidates(a: Campaign) {
   }).sort((a,b) => b.score - a.score);
 }
 
-function card(a: Campaign) {
+function card(a: Campaign, showPlatform = false) {
   const matches = candidates(a);
   const expired = !active(a);
   const soon = a.end && !expired && a.end - now() < 3 * 86400;
@@ -80,7 +83,7 @@ function card(a: Campaign) {
   return `<article class="ac-card">
     <div class="r-sec-head"><h3>${esc(a.name)}</h3>
     <small class="${soon ? "ac-soon" : "muted"}">${a.end ? date(a.end) + (expired ? " 已截止" : " 截止") : a.openEnded ? "无固定截止时间" : "截止时间待核对"}</small></div>
-    <div class="row"><span class="pill ${automatic(a) ? "ok" : ""}" title="${automatic(a)?"发布时按内容相关性排序，检查通过后参加其中一项。":"请查看活动要求"}">${esc(badge)}</span><small>${esc(a.reward)}</small></div>
+    <div class="row">${showPlatform ? `<button type="button" class="pill ac-plat-pill" data-ac="platform" data-id="${esc(a.platform)}" title="切换到${esc(platformName(a.platform))}">${esc(platformName(a.platform))}</button>` : ""}<span class="pill ${automatic(a) ? "ok" : ""}" title="${automatic(a)?"发布时按内容相关性排序，检查通过后参加其中一项。":"请查看活动要求"}">${esc(badge)}</span><small>${esc(a.reward)}</small></div>
     <small class="muted">${esc(details.join(" · "))}</small>
     ${a.rules ? `<details><summary>查看要求</summary><div class="ac-rules">${esc(a.rules)}</div></details>` : ""}
     ${matches.length ? `<details><summary>匹配到 ${matches.length} 条素材</summary>
@@ -99,45 +102,59 @@ function card(a: Campaign) {
 export const supports = (id: string) => ["bilibili","douyin","kuaishou","xiaohongshu","weixin-channels","sohu","sohuhao","csdn","baijiahao","zhihu"].includes(id);
 export const supportsArticle = (id:string) => ["xiaohongshu","douyin","kuaishou","weixin-channels","sohu","sohuhao","zhihu","csdn"].includes(id);
 
-function filtered(items: Campaign[]) {
+function filtered(items: Campaign[], showPlatform = false) {
   const { query, filter } = currentFilters();
   const list = items.filter(a=>filter==="hidden" ? ignored(a) : active(a) && !ignored(a))
-    .filter(a=>!query || [a.name,a.topic,a.rules,a.reward].join(" ").toLowerCase().includes(query.toLowerCase()))
+    .filter(a=>!query || [showPlatform ? platformName(a.platform) : "",a.name,a.topic,a.rules,a.reward].join(" ").toLowerCase().includes(query.toLowerCase()))
     .filter(a=>filter==="hidden" || filter==="all" || (!a.blocked && (filter==="eligible" || kinds(a).some(k=>k===filter) || filter==="auto" && automatic(a) || filter==="match" && candidates(a).length || filter==="soon" && a.end && a.end-now()<3*86400)));
   const ranked=list.map(a=>({a,score:candidates(a)[0]?.score ?? 0}));
   ranked.sort((x,y)=>y.score-x.score || Number(automatic(y.a))-Number(automatic(x.a)) || (x.a.end||Infinity)-(y.a.end||Infinity));
-  return ranked.length ? ranked.map(({a})=>card(a)).join("") : '<p class="muted">暂无符合筛选的活动</p>';
+  return ranked.length ? ranked.map(({a})=>card(a, showPlatform)).join("") : '<p class="muted">暂无符合筛选的活动</p>';
 }
 
-function tools(items: Campaign[]){
+function tools(items: Campaign[], showPlatform = false){
   const { query, filter } = currentFilters();
   const opts = {eligible:"视频和图文候选",video:"视频活动",article:"图文活动",match:"匹配素材",auto:"发布时可自动参加",soon:"三天内截止",all:"全部可见活动",hidden:`已隐藏（${items.filter(ignored).length}）`};
-  return `<div class="row ac-filter"><input type="search" id="ac-search" aria-label="搜索当前平台的活动" placeholder="搜索当前平台的活动、话题或奖励" value="${esc(query)}">
+  const label = showPlatform ? "搜索全部平台的活动、话题或奖励" : "搜索当前平台的活动、话题或奖励";
+  return `<div class="row ac-filter"><input type="search" id="ac-search" aria-label="${label}" placeholder="${label}" value="${esc(query)}">
     <select id="ac-filter">${Object.entries(opts).map(([k,v])=>`<option value="${k}" ${filter===k?"selected":""}>${v}</option>`).join("")}</select></div>
-    <div class="ac-grid" id="ac-grid">${filtered(items)}</div>`;
+    <div class="ac-grid" id="ac-grid">${filtered(items, showPlatform)}</div>`;
+}
+
+function sourceRow(s: ActivityInfo["sources"][number], activeCount: number, showJump = false){
+  return `<div class="ac-line">
+    <button class="link" data-rlink="${esc(s.url)}">${esc(s.name)} ↗</button><span>${esc(s.note)}</span>
+    ${s.error ? `<small class="err">${esc(s.error)}</small>` : `<small class="muted">${s.checked ? date(s.checked)+" · "+activeCount+" 条" : "未自动读取"}</small>`}
+    ${showJump ? `<button class="ghost sm" data-ac="platform" data-id="${esc(s.platform)}">查看</button>` : ""}
+  </div>`;
 }
 
 function sourcePanel(s: ActivityInfo["sources"][number], activeCount: number){
-  return `<div class="section"><div class="ac-line">
-    <button class="link" data-rlink="${esc(s.url)}">${esc(s.name)} ↗</button><span>${esc(s.note)}</span>
-    ${s.error ? `<small class="err">${esc(s.error)}</small>` : `<small class="muted">${s.checked ? date(s.checked)+" · "+activeCount+" 条" : "未自动读取"}</small>`}
-  </div></div>`;
+  return `<div class="section">${sourceRow(s, activeCount)}</div>`;
 }
 
-function history(entries: ActivityInfo["entries"]){
+function overviewSourcesPanel(d: ActivityInfo){
+  return `<div class="section">${d.sources.map(s => {
+    const count = d.items.filter(a => a.platform === s.platform && active(a) && !ignored(a)).length;
+    return sourceRow(s, count, true);
+  }).join("")}</div>`;
+}
+
+function history(entries: ActivityInfo["entries"], showPlatform = false){
   return `<div class="section"><p class="muted">在平台活动页确认作品收录后，点「确认收录」计入周报。</p>
-   ${[...entries].reverse().map(historyRow).join("") || "<p>该平台暂无活动投稿</p>"}</div>`;
+   ${[...entries].reverse().map(e => historyRow(e, showPlatform)).join("") || `<p>${showPlatform ? "暂无活动投稿" : "该平台暂无活动投稿"}</p>`}</div>`;
 }
 
-function historyRow(e: ActivityInfo["entries"][number]){
+function historyRow(e: ActivityInfo["entries"][number], showPlatform = false){
   const a=data!.items.find(a=>a.id===e.campaign);
   const task=state.tasks.find(t=>t.id===e.task);
   const status=e.status==="skipped" ? "已跳过活动"+(task?.status==="success"?(e.kind==="article"?" · 图文已发布":" · 视频已发布"):"") :
     ({failed:"任务失败",submitted:"已投稿，待查收录",linked:"话题已核实，待查收录",review:"等待手动提交",confirmed:"已收录",rejected:"未收录"}[e.status] ?? e.status);
   const legacy=e.note==="活动含额外条件，请人工核实";
   const note=legacy?"旧版未记录触发的具体条件，可打开官方详情核对。":e.note;
+  const meta=[showPlatform ? platformName(e.platform) : "", date(e.at), status].filter(Boolean).join(" · ");
   return `<div class="ac-line"><strong>${esc(e.name)}</strong>
-   <span>${esc(e.title)}<br><small class="muted">${date(e.at)} · ${esc(status)}<br>${esc(note)}</small></span>
+   <span>${esc(e.title)}<br><small class="muted">${esc(meta)}<br>${esc(note)}</small></span>
    <div class="row">${a?.link?`<button class="link" data-rlink="${esc(a.link)}">官方详情 ↗</button>`:""}
    ${["submitted","linked","review","confirmed","rejected"].includes(e.status)?`<button data-ac="yes" data-id="${esc(e.task)}">确认收录</button> <button class="ghost" data-ac="no" data-id="${esc(e.task)}">未收录</button>`:""}
    ${a && !ignored(a)?`<button class="ghost sm" data-ac="ignore" data-id="${esc(a.id)}">以后不参加</button>`:""}</div></div>`;
@@ -145,34 +162,68 @@ function historyRow(e: ActivityInfo["entries"][number]){
 
 function platformTabs(sources: ActivityInfo["sources"]){
   return `<div class="ac-platforms" role="group" aria-label="活动平台" data-scroll="activity-platforms">
+    <button type="button" class="ac-platform-tab" data-ac="platform"
+      data-id="${overviewTab}" aria-pressed="${platform === overviewTab}">总览</button>
     ${sources.map(source => `<button type="button" class="ac-platform-tab" data-ac="platform"
       data-id="${esc(source.platform)}" aria-pressed="${source.platform === platform}">${esc(source.name)}</button>`).join("")}
   </div>`;
 }
 
+function overviewSummary(d: ActivityInfo) {
+  const rows = d.sources.map(s => {
+    const visible = d.items.filter(a => a.platform === s.platform && active(a) && !ignored(a));
+    const autoCount = visible.filter(automatic).length;
+    const matched = visible.filter(a => candidates(a).length > 0).length;
+    return { s, total: visible.length, autoCount, matched };
+  });
+  return `<div class="ac-overview-grid">${rows.map(({ s, total, autoCount, matched }) => `
+    <button type="button" class="ac-overview-item${s.error ? " err-border" : ""}" data-ac="platform" data-id="${esc(s.platform)}">
+      <div class="ac-overview-head"><strong>${esc(s.name)}</strong><span class="muted">${total} 条</span></div>
+      <small class="${s.error ? "err" : "muted"}">${s.error ? "读取异常" : autoCount ? `可自动 ${autoCount} · 已匹 ${matched}` : s.checked ? "需核对规则" : "尚未读取"}</small>
+    </button>`).join("")}</div>`;
+}
+
 function platformPanel(d: ActivityInfo) {
-  const source = d.sources.find(s => s.platform === platform) ?? d.sources[0];
-  if (!source) return '<div class="empty"><strong>定时发布还没勾选平台</strong></div>';
-  platform = source.platform;
-  const items = d.items.filter(a => a.platform === platform);
-  const entries = d.entries.filter(e => e.platform === platform);
+  if (!d.sources.length) return '<div class="empty"><strong>定时发布还没勾选平台</strong></div>';
+  if (platform !== overviewTab && !d.sources.some(s => s.platform === platform)) {
+    platform = overviewTab;
+  }
+  const overview = isOverview();
+  const source = overview ? undefined : d.sources.find(s => s.platform === platform)!;
+  const items = currentItems(d);
+  const entries = overview ? d.entries : d.entries.filter(e => e.platform === platform);
   const stats = platformStats(d, items, entries);
-  const sections = [["catalog", "活动库"], ["history", "参与记录"], ["sources", source.error ? "来源 · 读取异常" : "来源"]];
-  const body = section === "sources" ? sourcePanel(source, stats[0]![1]) : section === "history" ? history(entries) : tools(items);
-  const showError = d.error && (!d.errorPlatform || d.errorPlatform === source.platform);
-  return `${platformTabs(d.sources)}
-    <div class="ac-platform-actions">
-      <small class="muted">${source.error?"本平台最近一次读取失败":source.checked ? "本平台读取于 "+new Date(source.checked*1000).toLocaleString("zh-CN") : "本平台尚未自动读取"}</small>
-      <div class="row">
-        <button data-ac="refresh-platform" data-ac-busy data-ac-unsupported="${source.canRefresh?"0":"1"}" data-id="${esc(source.platform)}" ${d.stage || !source.canRefresh ? "disabled" : ""} title="${source.canRefresh?"只读取当前平台活动":"当前平台尚未接入活动读取入口"}">刷新本平台</button>
-        <button data-ac="match-platform" data-ac-busy data-id="${esc(source.platform)}" ${d.stage?"disabled":""} title="只匹配未缓存或有变化的待发素材，节省 Token">匹配本平台</button>
-        <button class="ghost" data-ac="rematch-platform" data-ac-busy data-id="${esc(source.platform)}" ${d.stage?"disabled":""} title="忽略已有缓存，用大模型重新匹配当前平台全部待发素材">强制重算</button>
+  const failedSources = d.sources.filter(s => s.error).length;
+  const sourceLabel = overview
+    ? (failedSources ? `来源 · ${failedSources} 异常` : "来源")
+    : (source!.error ? "来源 · 读取异常" : "来源");
+  const sections = [["catalog", "活动库"], ["history", "参与记录"], ["sources", sourceLabel]];
+  const body = section === "sources"
+    ? (overview ? overviewSourcesPanel(d) : sourcePanel(source!, stats[0]![1]))
+    : section === "history"
+      ? history(entries, overview)
+      : tools(items, overview);
+  const showError = d.error && (overview || !d.errorPlatform || d.errorPlatform === source!.platform);
+  const errText = overview && d.errorPlatform ? `${platformName(d.errorPlatform)}：${d.error}` : d.error;
+  const headerBar = overview
+    ? `<div class="ac-platform-actions">
+        <small class="muted">共 ${d.sources.length} 个平台 · 点击下方平台可进入独立视图</small>
       </div>
-    </div>
+      ${overviewSummary(d)}`
+    : `<div class="ac-platform-actions">
+      <small class="muted">${source!.error?"本平台最近一次读取失败":source!.checked ? "本平台读取于 "+new Date(source!.checked*1000).toLocaleString("zh-CN") : "本平台尚未自动读取"}</small>
+      <div class="row">
+        <button data-ac="refresh-platform" data-ac-busy data-ac-unsupported="${source!.canRefresh?"0":"1"}" data-id="${esc(source!.platform)}" ${d.stage || !source!.canRefresh ? "disabled" : ""} title="${source!.canRefresh?"只读取当前平台活动":"当前平台尚未接入活动读取入口"}">刷新本平台</button>
+        <button data-ac="match-platform" data-ac-busy data-id="${esc(source!.platform)}" ${d.stage?"disabled":""} title="只匹配未缓存或有变化的待发素材，节省 Token">匹配本平台</button>
+        <button class="ghost" data-ac="rematch-platform" data-ac-busy data-id="${esc(source!.platform)}" ${d.stage?"disabled":""} title="忽略已有缓存，用大模型重新匹配当前平台全部待发素材">强制重算</button>
+      </div>
+    </div>`;
+  return `${platformTabs(d.sources)}
+    ${headerBar}
     <div class="stat-cards kpis kpis-4">${stats.map(([name, total]) => `<div class="stat-card"><div class="stat-name">${name}</div><div class="stat-num">${total}</div></div>`).join("")}</div>
     <div class="ac-bar"><div class="segmented">${sections.map(([key, name]) => `<button class="${section===key?"active":""}" data-ac="tab" data-id="${key}">${name}</button>`).join("")}</div>
     <small class="muted">${d.policy.enabled?"发布时优先参加最合适的活动":"自动参与已关闭"}</small></div>
-    ${showError ? `<p class="err">${esc(d.error)}</p>` : ""}
+    ${showError ? `<p class="err">${esc(errText)}</p>` : ""}
     ${body}`;
 }
 
@@ -180,9 +231,9 @@ function platformStats(d: ActivityInfo, items: Campaign[], entries: ActivityInfo
   const visible = items.filter(a => active(a) && !ignored(a));
   const campaignByID = new Map(visible.map(a => [a.id, a]));
   const matchedMaterials = state.materials.filter(m =>
-    !m.published?.[platform] && d.matches[m.id]?.some(match => {
+    d.matches[m.id]?.some(match => {
       const a = campaignByID.get(match.id);
-      return !!a && kinds(a).some(kind => kind === m.kind);
+      return !!a && !m.published?.[a.platform] && kinds(a).some(kind => kind === m.kind);
     }),
   ).length;
   return [
@@ -197,11 +248,15 @@ export function renderActivities(){
   const d = data;
   if (!d) return void (view.innerHTML = '<div class="empty">正在读取活动…</div>');
   const panel = platformPanel(d);
-  const canAdd = d.sources.some(s => s.platform === platform && supports(s.platform));
+  const overview = isOverview();
+  const canAdd = overview
+    ? d.sources.some(s => supports(s.platform))
+    : d.sources.some(s => s.platform === platform && supports(s.platform));
+  const addLabel = overview ? "添加活动" : "添加本平台活动";
   view.innerHTML = `<div class="view-head"><h2>活动助手</h2><small class="muted" id="ac-stage">${esc(d.stage || (d.updated ? new Date(d.updated*1000).toLocaleString("zh-CN") : "等待首次读取"))}</small>
     <button class="ghost sm" data-ac="cancel" id="ac-cancel" ${d.stage?"":"hidden"}>取消</button>
     <button data-ac="policy">设置</button>
-    ${canAdd ? '<button data-ac="edit">添加本平台活动</button>' : ''}
+    ${canAdd ? `<button data-ac="edit">${addLabel}</button>` : ''}
     <button data-ac="match" data-ac-busy ${d.stage?"disabled":""}>匹配全部素材</button><button class="primary" data-ac="refresh" data-ac-busy ${d.stage?"disabled":""}>刷新全部平台</button></div>
     <div class="view-body">${panel}</div>`;
   for (const id of ["ac-filter", "ac-search"]) document.getElementById(id)?.addEventListener("input", updateGrid);
@@ -210,7 +265,7 @@ export function renderActivities(){
 function updateGrid(){
   const val = (id:string) => (document.getElementById(id) as HTMLInputElement).value;
   filters.set(platform, { query: val("ac-search"), filter: val("ac-filter") });
-  document.getElementById("ac-grid")!.innerHTML = filtered(data!.items.filter(a => a.platform === platform));
+  document.getElementById("ac-grid")!.innerHTML = filtered(currentItems(data!), isOverview());
 }
 
 function updateMaterialActivity(current:Element,m:Material){
@@ -226,8 +281,8 @@ export async function activityClick(el:HTMLButtonElement){
   if (ac === "go" || ac === "records") {
     section = ac === "records" ? "history" : "catalog";
     if (id) platform = id;
-    else if (ac === "records" && !data?.entries.some(e => e.platform === platform)) {
-      platform = data?.entries.at(-1)?.platform ?? platform;
+    else if (ac === "records" && !isOverview() && !data?.entries.some(e => e.platform === platform)) {
+      platform = overviewTab;
     }
     return navigateTo("activities");
   }
@@ -241,7 +296,7 @@ export async function activityClick(el:HTMLButtonElement){
       return;
     }
     if(ac==="tab"){section=id;return triggerRender()}
-    if(ac==="edit")return campaignDialog(data,data.items.find(x=>x.id===id),platform);
+    if(ac==="edit")return campaignDialog(data,data.items.find(x=>x.id===id),isOverview()?"":platform);
     if(ac==="policy")return policyDialog(data.policy);
     if(ac==="cancel"){await Activities.cancel();toast("已请求取消…");return}
     if(ac==="refresh")await Activities.refresh();

@@ -3,7 +3,7 @@ import { toast } from "./state";
 import { esc } from "./util";
 import { loadActivities, supports, supportsArticle } from "./activity";
 
-function dialog(title:string, html:string, save:(form:FormData)=>Promise<void>){
+function dialog(title:string, html:string, save:(form:FormData)=>Promise<void>, onOpen?:(dlg:HTMLDialogElement)=>void){
   const dlg=document.createElement("dialog");
   dlg.className="ac-dialog";
   dlg.innerHTML=`<form><h3>${title}</h3>${html}<p class="err"></p>
@@ -29,6 +29,7 @@ function dialog(title:string, html:string, save:(form:FormData)=>Promise<void>){
     openEnded.onchange=updateDeadline;
     updateDeadline();
   }
+  onOpen?.(dlg);
   dlg.showModal();
 }
 
@@ -53,17 +54,18 @@ export function campaignDialog(d:ActivityInfo,a?:Campaign,platform=""){
  const target=a?.platform || platform;
  const sources=d.sources.filter(s=>supports(s.platform)&&(!target||s.platform===target));
  if(!sources.length)return toast("请先在定时发布中勾选支持话题关联的平台",true);
+ const initialPlatform = a?.platform || platform || sources[0]!.platform;
  const hasArticle = !!a?.kinds?.includes("article");
  const hasVideo = !a?.kinds?.length || a.kinds.includes("video");
  const kindValue = hasVideo && hasArticle ? "both" : hasArticle ? "article" : "video";
  const actions={...(a?.publishURL?{link:"从官方投稿入口关联"}:{}),topic:"带指定话题（含已自行报名）",claim:"领取免费任务后带话题",signup:"免费报名后带话题"};
  dialog("设置活动参加方式",`
     <small class="muted">先看官方详情，填好话题、截止时间和投稿要求。保存后供后续发布时使用，参与结果在「参与记录」里查看。</small>
-    <div class="row"><label>平台<select name="platform">${sources.map(s=>`<option value="${s.platform}" ${s.platform===(a?.platform??platform)?"selected":""}>${esc(s.name)}</option>`).join("")}</select></label>
+    <div class="row"><label>平台<select name="platform">${sources.map(s=>`<option value="${s.platform}" ${s.platform===initialPlatform?"selected":""}>${esc(s.name)}</option>`).join("")}</select></label>
     <label>参与方式<select name="method">${Object.entries(actions).map(([k,v])=>`<option value="${k}" ${a?.method===k?"selected":""}>${v}</option>`).join("")}</select></label></div>
     <label>素材类型<select name="kind">
       <option value="video" ${kindValue==="video"?"selected":""}>视频</option>
-      ${target&&supportsArticle(target)?`<option value="article" ${kindValue==="article"?"selected":""}>图文</option><option value="both" ${kindValue==="both"?"selected":""}>视频和图文</option>`:""}
+      ${supportsArticle(initialPlatform)?`<option value="article" ${kindValue==="article"?"selected":""}>图文</option><option value="both" ${kindValue==="both"?"selected":""}>视频和图文</option>`:""}
     </select></label>
     <label>活动名称<input required name="name" value="${esc(a?.name??"")}" maxlength="128"></label>
     <label>官方活动详情链接<input name="link" type="url" value="${esc(a?.link??"")}" placeholder="https://"></label>
@@ -86,5 +88,16 @@ export function campaignDialog(d:ActivityInfo,a?:Campaign,platform=""){
      await Activities.save({id:a?.id??"",platform:val("platform"),name:val("name"),topic:val("topic"),link:val("link"),rules:val("rules"),reward:val("reward"),
        minSeconds:Math.max(0,Math.trunc(Number(f.get("min"))||0)),maxSeconds:Math.max(0,Math.trunc(Number(f.get("max"))||0)),aspect:val("aspect"),original:f.has("original"),method:val("method"),custom:true,
        start:a?.start??0,kinds,openEnded:f.has("openEnded"),end,blocked:"",participants:a?.participants??0,joined:a?.joined??false,remaining:a?.remaining});
+   },
+   dlg=>{
+     const platSel=dlg.querySelector<HTMLSelectElement>('select[name="platform"]');
+     const kindSel=dlg.querySelector<HTMLSelectElement>('select[name="kind"]');
+     if(!platSel||!kindSel)return;
+     platSel.onchange=()=>{
+       const prev=kindSel.value;
+       const allowArticle=supportsArticle(platSel.value);
+       kindSel.innerHTML=`<option value="video">视频</option>${allowArticle?'<option value="article">图文</option><option value="both">视频和图文</option>':""}`;
+       kindSel.value=allowArticle&&["video","article","both"].includes(prev)?prev:"video";
+     };
    });
 }
