@@ -51,7 +51,7 @@ func publishIqiyi(ctx context.Context, b *browser.Browser, j Job) error {
 	}
 	if m.Description != "" {
 		j.Report("填写简介")
-		desc, err := find(page, `textarea[placeholder^="添加作品简介"]`, 10*time.Second)
+		desc, err := find(page, iqiyiDescSel, 10*time.Second)
 		if err != nil {
 			return errors.New("未找到简介输入框")
 		}
@@ -74,15 +74,54 @@ func publishIqiyi(ctx context.Context, b *browser.Browser, j Job) error {
 		j.Report(iqiyiReviewNote + note)
 		return nil
 	}
-	j.Report("提交发布")
-	startNotes(page)
-	if err := clickVisible(ctx, page, "button.el-button--success", "^发布作品$", 10*time.Second); err != nil {
+	fixedDesc := false
+	if iqiyiHasDescSensitive(iqiyiFormErrors(page)) {
+		descNote, err := iqiyiFixSensitiveDesc(ctx, page, j)
+		if err != nil {
+			return err
+		}
+		note += descNote
+		fixedDesc = true
+	}
+	if errs := iqiyiFormErrors(page); len(errs) > 0 {
+		return fmt.Errorf("爱奇艺表单校验未通过：%s", strings.Join(errs, "；"))
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		j.Report("提交发布")
+		startNotes(page)
+		if err := clickVisible(ctx, page, "button.el-button--success", "^发布作品$", 10*time.Second); err != nil {
+			return err
+		}
+		err := waitPublishedWith(ctx, page, publishCheck{
+			urlMarks: []string{"/wemedia/video/index", "/content", "manage"},
+			text:     "发布成功|提交成功",
+			wait:     90 * time.Second,
+			prompt: func(p *rod.Page) error {
+				errs := iqiyiFormErrors(p)
+				if len(errs) == 0 {
+					return nil
+				}
+				if iqiyiHasDescSensitive(errs) {
+					return errIqiyiDescSensitive
+				}
+				return fmt.Errorf("爱奇艺表单校验未通过：%s", strings.Join(errs, "；"))
+			},
+		})
+		if err == nil {
+			return finish(page, j, "发布成功"+note)
+		}
+		if errors.Is(err, errIqiyiDescSensitive) && !fixedDesc {
+			descNote, ferr := iqiyiFixSensitiveDesc(ctx, page, j)
+			if ferr != nil {
+				return ferr
+			}
+			note += descNote
+			fixedDesc = true
+			continue
+		}
 		return err
 	}
-	if err := waitPublished(ctx, page, []string{"/content", "manage"}, "发布成功|提交成功"); err != nil {
-		return err
-	}
-	return finish(page, j, "发布成功"+note)
+	return errors.New("提交后未看到成功提示，请在浏览器中查看")
 }
 
 // iqiyiText keeps of s only what iQiyi's form lets through: Chinese,
@@ -105,9 +144,216 @@ const iqiyiPunct = "。—？＜＞…：，；！￥（）【】《》、”“
 
 const iqiyiReviewNote = "已填写完成，请在浏览器中检查后点「发布作品」"
 
+const iqiyiDescSel = `textarea[placeholder^="添加作品简介"]`
+
 // iqiyiNoneLeft is what the upload page says once the day's uploads are
 // used up.
 var iqiyiNoneLeft = regexp.MustCompile(`还可上传\s*0\s*个`)
+
+// iqiyiDescSensitive matches the form validation error iQiyi shows when
+// the optional description fails its antispam check.
+var iqiyiDescSensitive = regexp.MustCompile(`简介含有(敏感|不适宜展现)内容`)
+
+var errIqiyiDescSensitive = errors.New("爱奇艺表单校验未通过：简介含有敏感内容，请修改")
+
+// iqiyiFormErrors returns the visible Element UI validation messages on the form.
+func iqiyiFormErrors(page *rod.Page) []string {
+	res, err := page.Timeout(evalTimeout).Eval(`() => {
+		const out = [];
+		for (const e of document.querySelectorAll(".el-form-item__error")) {
+			if (!e.getClientRects().length) continue;
+			const t = (e.innerText || "").trim().replace(/\s+/g, " ");
+			if (t && !out.includes(t)) out.push(t);
+		}
+		return out;
+	}`)
+	if err != nil {
+		return nil
+	}
+	var errs []string
+	for _, v := range res.Value.Arr() {
+		errs = append(errs, v.Str())
+	}
+	return errs
+}
+
+func iqiyiHasDescSensitive(errs []string) bool {
+	for _, e := range errs {
+		if iqiyiDescSensitive.MatchString(e) {
+			return true
+		}
+	}
+	return false
+}
+
+// iqiyiFixSensitiveDesc resolves a sensitive-word error on iQiyi's optional
+// description: it strips the words flagged by iQiyi's antispam endpoint,
+// falling back to clearing the description if they cannot be isolated or
+// the form error stays.
+func iqiyiFixSensitiveDesc(ctx context.Context, page *rod.Page, j Job) (string, error) {
+	j.Report("简介触发敏感词，正在自动处理")
+	var cur string
+	if res, err := page.Timeout(evalTimeout).Eval(`(sel) => document.querySelector(sel)?.value ?? ""`, iqiyiDescSel); err == nil {
+		cur = res.Value.Str()
+	}
+	if cur != "" {
+		checkCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		cleaned, removed, ok := iqiyiStripSensitive(checkCtx, cur, func(s string) (bool, error) {
+			return iqiyiAntispamBad(page, s)
+		})
+		cancel()
+		if ok && cleaned != "" && len(removed) > 0 {
+			if err := iqiyiSetDesc(ctx, page, cleaned); err != nil {
+				return "", err
+			}
+			if iqiyiWaitDescCleared(ctx, page) {
+				return "（简介已去掉爱奇艺敏感词：" + strings.Join(removed, "、") + "）", nil
+			}
+		}
+	}
+	if err := iqiyiSetDesc(ctx, page, ""); err != nil {
+		return "", err
+	}
+	if !iqiyiWaitDescCleared(ctx, page) {
+		return "", errors.New("清空简介后爱奇艺仍提示敏感内容")
+	}
+	return "（简介触发爱奇艺敏感词，已清空简介）", nil
+}
+
+// iqiyiStripSensitive locates up to 5 short sensitive phrases in text via
+// binary search against bad and removes them. It returns ok=false when bad
+// errors, a minimal bad span is too long to be a keyword, or the text is
+// still flagged after 5 removals.
+func iqiyiStripSensitive(ctx context.Context, text string, bad func(string) (bool, error)) (cleaned string, removed []string, ok bool) {
+	const (
+		maxWords   = 5
+		maxWordLen = 20
+	)
+	cur := strings.TrimSpace(text)
+	for i := 0; i < maxWords; i++ {
+		if cur == "" {
+			return "", removed, true
+		}
+		if ctx.Err() != nil {
+			return "", removed, false
+		}
+		hit, err := bad(cur)
+		if err != nil {
+			return "", removed, false
+		}
+		if !hit {
+			return cur, removed, true
+		}
+		r := []rune(cur)
+		lo, hi := 1, len(r)
+		for lo < hi {
+			if ctx.Err() != nil {
+				return "", removed, false
+			}
+			mid := (lo + hi) / 2
+			h, err := bad(string(r[:mid]))
+			if err != nil {
+				return "", removed, false
+			}
+			if h {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		end := lo
+		l, rr := 0, end-1
+		for l < rr {
+			if ctx.Err() != nil {
+				return "", removed, false
+			}
+			mid := (l + rr + 1) / 2
+			h, err := bad(string(r[mid:end]))
+			if err != nil {
+				return "", removed, false
+			}
+			if h {
+				l = mid
+			} else {
+				rr = mid - 1
+			}
+		}
+		word := string(r[l:end])
+		if word == "" || word == cur || utf8.RuneCountInString(word) > maxWordLen {
+			return "", removed, false
+		}
+		next := strings.TrimSpace(strings.ReplaceAll(cur, word, ""))
+		if next == cur {
+			return "", removed, false
+		}
+		cur = next
+		removed = append(removed, word)
+	}
+	if cur == "" {
+		return "", removed, true
+	}
+	if ctx.Err() != nil {
+		return "", removed, false
+	}
+	hit, err := bad(cur)
+	if err != nil || hit {
+		return "", removed, false
+	}
+	return cur, removed, true
+}
+
+// iqiyiAntispamBad asks iQiyi's own description validator whether text is
+// flagged as sensitive or unsuitable.
+func iqiyiAntispamBad(page *rod.Page, text string) (bool, error) {
+	if strings.TrimSpace(text) == "" {
+		return false, nil
+	}
+	res, err := page.Timeout(evalTimeout).Eval(`async (content) => {
+		const u = "https://mp-api.iqiyi.com/v-tool/api/1.0/illegalword/check?content=" + encodeURIComponent(content) + "&useType=2&resultType=3";
+		const r = await fetch(u, { credentials: "include" });
+		if (!r.ok) throw new Error("HTTP " + r.status);
+		const j = await r.json();
+		if (j.code !== 0) return false;
+		const d = j.data || {};
+		const hits = Array.isArray(d.hitting) ? d.hitting : [];
+		if (hits.some((n) => n && n.level == 1 && n.originalWord)) return true;
+		const md = Array.isArray(d.multid) ? d.multid : (Array.isArray(d["multi-d"]) ? d["multi-d"] : []);
+		return md.some((n) => n && n.score > 4);
+	}`, text)
+	if err != nil {
+		return false, err
+	}
+	return res.Value.Bool(), nil
+}
+
+func iqiyiSetDesc(ctx context.Context, page *rod.Page, text string) error {
+	desc, err := find(page, iqiyiDescSel, 10*time.Second)
+	if err != nil {
+		return errors.New("未找到简介输入框")
+	}
+	if err := fill(page, desc, text); err != nil {
+		return err
+	}
+	_, _ = desc.Eval(`() => this.blur()`)
+	return nil
+}
+
+func iqiyiWaitDescCleared(ctx context.Context, page *rod.Page) bool {
+	if err := sleep(ctx, 500*time.Millisecond); err != nil {
+		return false
+	}
+	for deadline := time.Now().Add(6 * time.Second); ; {
+		if !iqiyiHasDescSensitive(iqiyiFormErrors(page)) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		if err := sleep(ctx, 300*time.Millisecond); err != nil {
+			return false
+		}
+	}
+}
 
 // iqiyiStatement picks the material's statement (创作声明), which iQiyi
 // words as Bilibili does; a material without one gets 内容无需标注, which
