@@ -5,11 +5,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"publisher/internal/activity"
 	"publisher/internal/browser"
+	"publisher/internal/store"
 )
 
 //go:embed activities.js
@@ -21,9 +23,9 @@ var campaignPages = map[string]activityPage{
 	"douyin":          {"https://creator.douyin.com/creator-micro/home", "/web/api/v2/creator/activity/pc/list", "创作首页活动日历"},
 	"bilibili":        {"https://member.bilibili.com/platform/home", "", "创作中心热门活动，征稿入口需单独确认"},
 	"kuaishou":        {"https://cp.kuaishou.com/creative/activity-calendar", "/rest/v2/creator/activity/pc/list", "活动中心推荐任务，领取条件以详情为准"},
-	"xiaohongshu":     {"https://creator.xiaohongshu.com/new/events", "/api/galaxy/v2/creator/activity_center/list", "活动中心推荐，保留官方投稿入口"},
-	"baijiahao":       {"https://baijiahao.baidu.com/builder/rc/home", "/author/eco/tasksystem/getHomeTaskList", "热门任务中的视频任务"},
-	"sohuhao":         {"https://mp.sohu.com/mpfe/v4/activityCenter/activity/center", "", "进行中的活动，图文征集不匹配视频"},
+	"xiaohongshu":     {"https://creator.xiaohongshu.com/new/events", "/api/galaxy/v2/creator/activity_center/list", "活动中心推荐，保留官方视频与图文投稿入口"},
+	"baijiahao":       {"https://baijiahao.baidu.com/builder/rc/home", "/author/eco/tasksystem/getHomeTaskList", "热门任务，按任务支持的素材类型区分视频与图文"},
+	"sohuhao":         {"https://mp.sohu.com/mpfe/v4/activityCenter/activity/center", "", "进行中的活动，按征集内容区分视频与图文"},
 	"zhihu":           {"https://www.zhihu.com/creator/activity", "", "创作中心活动，需确认内容类型"},
 	"iqiyi":           {"https://creator.iqiyi.com/compose/task", "", "话题活动，指定入口和授权条款需确认"},
 	"csdn":            {"https://mp.csdn.net/", "", "创作活动，以征文为主"},
@@ -173,13 +175,16 @@ func activityList(body, platform string) ([]feedItem, error) {
 
 func (f feedItem) campaign(platform string) activity.Campaign {
 	c := activity.Campaign{ID: f.ID.String(), Name: f.Title}
+	both := []store.Kind{store.KindVideo, store.KindArticle}
 	switch platform {
 	case "douyin":
 		c.ID, c.Name, c.Start, c.End = f.ActivityID.String(), f.ShowName, f.ShowStart, f.ShowEnd
 		c.Rules = "请在活动管理中核对官方话题和投稿条件"
+		c.Kinds = both
 	case "xiaohongshu":
 		c.ID, c.Name, c.Start, c.End = f.ActivityID.String(), f.ActivityName, f.Start/1000, f.End/1000
 		c.Link, c.Reward, c.PublishURL = f.ActivityLink, f.ActivityReward, f.Publish
+		c.Kinds = both
 		if len(f.Topics) > 0 && c.PublishURL != "" {
 			c.Topic = f.Topics[0].Name
 			c.Method = "link"
@@ -193,6 +198,7 @@ func (f feedItem) campaign(platform string) activity.Campaign {
 	case "kuaishou":
 		c.Start, c.End, c.Participants = f.BeginTime/1000, f.EndTime/1000, f.Number
 		c.Reward, c.Link, c.Rules, c.Joined = f.TopGain, f.DetailURL, f.Brief, f.Participated
+		c.Kinds = both
 		if f.Unclaimed {
 			c.Method = "claim"
 		}
@@ -201,6 +207,7 @@ func (f feedItem) campaign(platform string) activity.Campaign {
 	case "zhihu":
 		c.Name, c.Link, c.ID = f.Name, f.URL, f.URL
 		c.Start, c.End = f.Online, f.Offline
+		c.Kinds = both
 	}
 	return c
 }
@@ -211,8 +218,21 @@ func (f feedItem) task() activity.Campaign {
 	if f.Remaining > 0 {
 		c.End = (time.Now().Unix() + f.Remaining) / 60 * 60
 	}
-	if !strings.Contains(strings.Join(f.Types, ","), "video") {
-		c.Blocked = "不接受视频"
+	hasVideo := slices.ContainsFunc(f.Types, func(s string) bool { return strings.Contains(strings.ToLower(s), "video") })
+	hasArticle := slices.ContainsFunc(f.Types, func(s string) bool {
+		t := strings.ToLower(s)
+		return t == "news" || t == "article" || strings.Contains(t, "image") || strings.Contains(t, "text")
+	})
+	switch {
+	case hasVideo && hasArticle:
+		c.Kinds = []store.Kind{store.KindVideo, store.KindArticle}
+	case hasVideo:
+		c.Kinds = []store.Kind{store.KindVideo}
+	case hasArticle:
+		c.Kinds = []store.Kind{store.KindArticle}
+		c.RuleNote = "百家号图文暂未接入自动带话题"
+	default:
+		c.Blocked = "不支持当前素材类型"
 	}
 	if f.Permission != 1 {
 		c.Blocked = "账号暂无权限"

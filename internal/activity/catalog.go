@@ -184,6 +184,10 @@ func ValidURL(raw string) bool {
 }
 
 func (c Campaign) VideoURL() string {
+	return c.PublishTargetURL("video")
+}
+
+func (c Campaign) PublishTargetURL(target string) string {
 	if c.Platform != "xiaohongshu" || !ValidURL(c.PublishURL) {
 		return ""
 	}
@@ -195,7 +199,9 @@ func (c Campaign) VideoURL() string {
 	if "xiaohongshu/"+q.Get("activity_id") != c.ID {
 		return ""
 	}
-	q.Set("target", "video")
+	if target != "" {
+		q.Set("target", target)
+	}
 	u.RawQuery = q.Encode()
 	return u.String()
 }

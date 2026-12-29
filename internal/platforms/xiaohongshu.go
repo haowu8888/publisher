@@ -79,7 +79,7 @@ func publishXiaohongshu(ctx context.Context, b *browser.Browser, j Job) error {
 		if j.Activity != nil && j.Activity.Note != "" && slices.ContainsFunc(j.Activity.AddedTopics, func(t string) bool { return strings.EqualFold(t, tag) }) {
 			continue
 		}
-		if j.activityTopic(tag) && j.Activity.Offer.VideoURL() != "" {
+		if j.activityTopic(tag) && j.Activity.Offer.PublishTargetURL("video") != "" {
 			selected, err := page.Timeout(evalTimeout).Eval(checkTopicJS, `.tiptap.ProseMirror`, tag)
 			if err != nil {
 				return err
@@ -338,17 +338,28 @@ func xhsCover(ctx context.Context, page *rod.Page, path string) error {
 	}
 }
 
-// xhsVideo starts a video note.
-func xhsVideo(ctx context.Context, b *browser.Browser, j Job) (*rod.Page, error) {
-	target := xhsPublishURL + "video"
-	if j.Activity != nil && j.Activity.Offer.VideoURL() != "" {
-		target = j.Activity.Offer.VideoURL()
+func xhsTarget(m store.Material) string {
+	switch {
+	case m.Kind == store.KindVideo:
+		return "video"
+	case len(noteImages(m)) > 0:
+		return "image"
+	default:
+		return "article"
+	}
+}
+
+func xhsOpenForm(ctx context.Context, b *browser.Browser, j Job, kindTarget string) (*rod.Page, error) {
+	target := xhsPublishURL + kindTarget
+	hasRoute := j.Activity != nil && j.Activity.Offer.PublishTargetURL(kindTarget) != ""
+	if hasRoute {
+		target = j.Activity.Offer.PublishTargetURL(kindTarget)
 	}
 	page, err := openForm(ctx, b, target, j)
 	if err != nil {
 		return nil, err
 	}
-	if j.Activity != nil && j.Activity.Offer.VideoURL() != "" {
+	if hasRoute {
 		res, err := page.Timeout(evalTimeout).Eval(`()=>new URLSearchParams(location.search).get("activity_id")`)
 		if err != nil {
 			return nil, err
@@ -358,11 +369,20 @@ func xhsVideo(ctx context.Context, b *browser.Browser, j Job) (*rod.Page, error)
 			if j.Activity.Required {
 				return nil, errors.New(j.Activity.Describe())
 			}
-			if err := page.Navigate(xhsPublishURL + "video"); err != nil {
+			if err := page.Navigate(xhsPublishURL + kindTarget); err != nil {
 				return nil, err
 			}
 			page.Timeout(30 * time.Second).WaitLoad()
 		}
+	}
+	return page, nil
+}
+
+// xhsVideo starts a video note.
+func xhsVideo(ctx context.Context, b *browser.Browser, j Job) (*rod.Page, error) {
+	page, err := xhsOpenForm(ctx, b, j, "video")
+	if err != nil {
+		return nil, err
 	}
 	return page, startUpload(ctx, page, `input.upload-input`, "creator.xiaohongshu.com/publish", j.Material.VideoPath, `input[placeholder*="填写标题"]`)
 }
@@ -373,7 +393,7 @@ func xhsImages(ctx context.Context, b *browser.Browser, j Job, images []string) 
 	if len(images) > 18 {
 		images = images[:18]
 	}
-	page, err := openForm(ctx, b, xhsPublishURL+"image", j)
+	page, err := xhsOpenForm(ctx, b, j, "image")
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +437,7 @@ func xhsImages(ctx context.Context, b *browser.Browser, j Job, images []string) 
 // and moves on to the note form.
 func xhsArticle(ctx context.Context, b *browser.Browser, j Job) (*rod.Page, error) {
 	m := j.Material
-	page, err := openForm(ctx, b, xhsPublishURL+"article", j)
+	page, err := xhsOpenForm(ctx, b, j, "article")
 	if err != nil {
 		return nil, err
 	}

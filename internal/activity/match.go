@@ -63,7 +63,7 @@ func CandidatesFor(c Catalog, ids []string, kind store.Kind) []Campaign {
 func candidatesAt(c Catalog, ids []string, kind store.Kind, now time.Time) []Campaign {
 	items := []Campaign{}
 	for _, a := range c.Items {
-		if a.Accepts(kind) && slices.Contains(ids, a.Platform) && c.Availability(a, now) == "" && !a.Original {
+		if a.Accepts(kind) && slices.Contains(ids, a.Platform) && c.AvailabilityFor(a, kind, now) == "" && !a.Original {
 			items = append(items, a)
 		}
 	}
@@ -76,14 +76,13 @@ func Version(v Video, items []Campaign) string {
 }
 
 type matchOffer struct {
-	ID        string       `json:"id"`
-	Platform  string       `json:"platform"`
-	Name      string       `json:"name"`
-	Organizer string       `json:"organizer,omitempty"`
-	Topic     string       `json:"topic,omitempty"`
-	Rules     string       `json:"rules,omitempty"`
-	Reward    string       `json:"reward,omitempty"`
-	Kinds     []store.Kind `json:"kinds,omitempty"`
+	ID        string `json:"id"`
+	Platform  string `json:"platform"`
+	Name      string `json:"name"`
+	Organizer string `json:"organizer,omitempty"`
+	Topic     string `json:"topic,omitempty"`
+	Rules     string `json:"rules,omitempty"`
+	Reward    string `json:"reward,omitempty"`
 }
 
 func VersionOf(items []Campaign) string {
@@ -97,7 +96,6 @@ func VersionOf(items []Campaign) string {
 			Topic:     a.Topic,
 			Rules:     a.Rules,
 			Reward:    a.Reward,
-			Kinds:     a.Kinds,
 		}
 	}
 	return fingerprint(stable)

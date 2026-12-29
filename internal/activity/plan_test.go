@@ -185,3 +185,41 @@ func TestAssessMatchesPlatformsSeparately(t *testing.T) {
 		t.Fatalf("combined ranking=%+v err=%v", results, err)
 	}
 }
+
+func TestXiaohongshuArticleAndBaijiahaoGuard(t *testing.T) {
+	now := time.Now()
+	xhs := Campaign{
+		ID: "xiaohongshu/123", Platform: "xiaohongshu", Name: "AI新生", Topic: "AI新生",
+		Method: "link", OfficialOpen: true, OpenEnded: true,
+		PublishURL: "https://creator.xiaohongshu.com/publish/publish?activity_id=123",
+		Kinds:      []store.Kind{store.KindVideo, store.KindArticle},
+	}
+	bjh := Campaign{
+		ID: "baijiahao/1", Platform: "baijiahao", Name: "年终盘点", Topic: "年终盘点",
+		Method: "topic", RulesChecked: true, End: now.Add(time.Hour).Unix(),
+		Kinds: []store.Kind{store.KindVideo, store.KindArticle},
+	}
+	c := Catalog{
+		Items:   []Campaign{xhs, bjh},
+		Policy:  Policy{Enabled: true},
+		Matches: map[string]Ranking{},
+		Sources: map[string]Source{
+			"xiaohongshu": {Checked: now.Unix()},
+			"baijiahao":   {Checked: now.Unix()},
+		},
+	}
+	articleCandidates := CandidatesFor(c, []string{"xiaohongshu", "baijiahao"}, store.KindArticle)
+	if len(articleCandidates) != 1 || articleCandidates[0].ID != xhs.ID {
+		t.Fatalf("article candidates=%+v", articleCandidates)
+	}
+	videoCandidates := CandidatesFor(c, []string{"xiaohongshu", "baijiahao"}, store.KindVideo)
+	if len(videoCandidates) != 2 {
+		t.Fatalf("video candidates=%+v", videoCandidates)
+	}
+	// Adding KindArticle to a campaign must keep existing video ranking fingerprint stable.
+	legacyXhs := xhs
+	legacyXhs.Kinds = nil
+	if VersionOf([]Campaign{legacyXhs}) != VersionOf([]Campaign{xhs}) {
+		t.Fatal("adding Kinds to an existing campaign should not invalidate video cache")
+	}
+}

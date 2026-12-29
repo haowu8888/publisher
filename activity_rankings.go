@@ -2,10 +2,43 @@ package main
 
 import (
 	"maps"
+	"slices"
 
 	"publisher/internal/activity"
 	"publisher/internal/store"
 )
+
+func (x *Activities) upgradeCatalogKinds() error {
+	c := x.catalog.Read()
+	changed := false
+	items := slices.Clone(c.Items)
+	both := []store.Kind{store.KindVideo, store.KindArticle}
+	for i, a := range items {
+		if a.Custom {
+			continue
+		}
+		switch a.Platform {
+		case "xiaohongshu", "douyin", "kuaishou", "zhihu":
+			if len(a.Kinds) == 0 {
+				items[i].Kinds = slices.Clone(both)
+				changed = true
+			}
+		case "csdn", "dayu":
+			if a.Blocked == "征文活动" && len(a.Kinds) == 0 {
+				items[i].Blocked = ""
+				items[i].Kinds = []store.Kind{store.KindArticle}
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return x.catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+		c.Items = items
+		return c, nil
+	})
+}
 
 func (x *Activities) upgradeRanks() error {
 	c := x.catalog.Read()

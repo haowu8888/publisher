@@ -93,7 +93,7 @@ func (q *Queue) prepareActivity(ctx context.Context, target *platforms.Platform,
 	if err := target.Allow(m, mode); err != nil {
 		return err
 	}
-	return platforms.Enroll(ctx, q.browser, p, mode)
+	return platforms.Enroll(ctx, q.browser, p, m, mode)
 }
 
 func (q *Queue) activityResult(t store.Task, d delivery, plan activity.Plan, err error) (string, error) {

@@ -49,6 +49,9 @@ func newActivities(path string, d *Data, r *radar.Radar) (*Activities, error) {
 		return nil, e
 	}
 	x := &Activities{catalog: c, data: d, radar: r}
+	if err := x.upgradeCatalogKinds(); err != nil {
+		return nil, err
+	}
 	if err := x.upgradeRanks(); err != nil {
 		return nil, err
 	}

@@ -84,18 +84,29 @@ func (c Catalog) issue(a Campaign, r Request) string {
 	if !slices.Contains(r.Platforms, a.Platform) {
 		return "定时发布未勾选该平台"
 	}
-	if note := c.Availability(a, r.Now); note != "" {
+	if note := c.AvailabilityFor(a, r.Video.Kind, r.Now); note != "" {
 		return note
 	}
 	if slices.ContainsFunc(c.Entries, func(e Entry) bool {
 		return e.Campaign == a.ID && e.Material == r.Video.ID && (e.Status == "confirmed" || e.Status == "submitted" || e.Status == "linked")
 	}) {
+		if r.Video.Kind == store.KindArticle {
+			return "该文章已投过此活动"
+		}
 		return "该视频已投过此活动"
 	}
 	if a.Original && (r.Video.Statement == "含AI生成内容" || r.Video.Activities[r.Platform] != a.ID) {
 		return "原创要求需人工确认"
 	}
 	return ""
+}
+
+// AvailabilityFor checks campaign restrictions including material-kind support.
+func (c Catalog) AvailabilityFor(a Campaign, kind store.Kind, now time.Time) string {
+	if kind == store.KindArticle && a.Platform == "baijiahao" {
+		return "百家号图文暂未接入自动带话题"
+	}
+	return c.Availability(a, now)
 }
 
 // Availability covers campaign restrictions that are independent of the video.
@@ -151,7 +162,7 @@ func (c Catalog) automaticIssue(a Campaign, now time.Time) string {
 		if a.OfficialOpen && a.VideoURL() != "" {
 			return ""
 		}
-		return "请先核对活动详情中的视频投稿要求"
+		return "请先核对活动详情中的投稿要求"
 	}
 	return "请先确认活动规则及报名要求"
 }

@@ -299,3 +299,68 @@ func TestStartBrowserIsolatedFromStatsRunning(t *testing.T) {
 		t.Fatal("bgBusy should be cleared after yieldToTasks")
 	}
 }
+
+func TestUpgradeCatalogKindsPreservesVideoCacheAndEnablesArticles(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateSchedule(func(sc *store.Schedule) {
+		sc.Platforms = map[store.Kind][]string{
+			store.KindVideo:   {"xiaohongshu"},
+			store.KindArticle: {"xiaohongshu", "csdn"},
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := s.AddMaterials(
+		store.Material{Kind: store.KindVideo, Title: "已有视频"},
+		store.Material{Kind: store.KindArticle, Title: "待发图文", Body: "正文"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "activities.json")
+	catalog, err := activity.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	legacyXhs := activity.Campaign{
+		ID: "xiaohongshu/42", Platform: "xiaohongshu", Name: "AI新生", Topic: "AI新生",
+		Method: "link", OfficialOpen: true, OpenEnded: true,
+		PublishURL: "https://creator.xiaohongshu.com/publish/publish?activity_id=42",
+	}
+	legacyCSDN := activity.Campaign{
+		ID: "csdn/writing/1", Platform: "csdn", Name: "技术征文", Method: "manual", Blocked: "征文活动",
+	}
+	v := activity.Summary(ms[0])
+	rank := (activity.Ranking{
+		Fingerprint: activity.Version(v, []activity.Campaign{legacyXhs}),
+		Matches:     []activity.Match{{ID: legacyXhs.ID, Score: 90, Reason: "适合"}},
+	}).Split(v, []activity.Campaign{legacyXhs})
+	if err := catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+		c.Sources["xiaohongshu"] = activity.Source{Platform: "xiaohongshu", Checked: now.Unix()}
+		c.Items = []activity.Campaign{legacyXhs, legacyCSDN}
+		c.Matches[ms[0].ID] = rank
+		return c, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	x, err := newActivities(path, &Data{store: s}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := x.catalog.Read()
+	if !got.Items[0].Accepts(store.KindArticle) || !got.Items[0].Accepts(store.KindVideo) {
+		t.Fatalf("xhs campaign should be upgraded to accept both kinds: %+v", got.Items[0])
+	}
+	if got.Items[1].Blocked != "" || !slices.Equal(got.Items[1].Kinds, []store.Kind{store.KindArticle}) {
+		t.Fatalf("csdn writing campaign should be unblocked as article: %+v", got.Items[1])
+	}
+	pending := x.pending(got, matchScope{})
+	if len(pending) != 1 || pending[0].ID != ms[1].ID {
+		t.Fatalf("expected only article pending (video cache preserved), got %+v", pending)
+	}
+}

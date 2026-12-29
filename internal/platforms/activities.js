@@ -19,13 +19,17 @@
     const v = await wait(() => components().find(x => x.getAllActivity && !x.isLoading && x.activityData?.length));
     return v.activityData.map(x => {
       const body = new DOMParser().parseFromString(x.detail, "text/html").body.textContent;
-      const articleOnly = !/视频/.test(body) && /征文|文章|图文/.test(body);
-      const articleTopic = body.match(/(?:带上|携带|添加)(?:主|活动|指定)?话题\s*#([^#\s]{2,40})#\s*(?:发布|发表)(?:文章|图文)/)?.[1];
-      const articleRoute = articleOnly && !!articleTopic &&
+      const hasVideo = /视频/.test(body);
+      const hasArticle = /征文|文章|图文/.test(body);
+      const kinds = hasArticle && !hasVideo ? ["article"] : !hasArticle && hasVideo ? ["video"] : ["video", "article"];
+      const explicitTopic =
+        body.match(/(?:带上?|携带|添加)(?:主|活动|指定)?话题\s*[#＃]([^#＃\s，。、；！]{2,40})[#＃]?/)?.[1] ||
+        body.match(/(?:主|活动|指定|参与)?话题\s*[：:]\s*[#＃]([^#＃\s，。、；！]{2,40})/)?.[1];
+      const topicRoute = !!explicitTopic &&
         !/(?:必须|先|请先)(?:报名|填写表单)|投稿表单|独家|转授权/.test(body);
       return {id: String(x.id), name:x.title, rules:body.slice(0, 3200), start:x.startDate?Math.floor(x.startDate/1000):0, end:x.endDate?Math.floor(x.endDate/1000):0,
-        kinds:articleOnly?["article"]:undefined, method:articleRoute?"topic":"manual", rulesChecked:articleRoute,
-        participants:x.currentNumber, topic:articleTopic || body.match(/#([^#\s]{2,40})/)?.[1] || ""};
+        kinds, method:topicRoute?"topic":"manual", rulesChecked:topicRoute,
+        participants:x.currentNumber, topic:explicitTopic || body.match(/[#＃]([^#＃\s，。、；！]{2,40})/)?.[1] || ""};
     });
   };
   const iqiyi = async () => {
@@ -46,7 +50,7 @@
       return rows().map(a=>{
         const [y,m,d,Y,M,D]=text(a).match(/\d+/g).map(Number);
         const start=Math.floor(Date.UTC(y,m-1,d,-8)/1000), end=Math.floor(Date.UTC(Y,M-1,D+1,-8)/1000);
-        return {id:a.pathname,name:a.getAttribute("aria-label"),link:a.href,start,end};
+        return {id:a.pathname,name:a.getAttribute("aria-label"),link:a.href,start,end,kinds:["video","article"]};
       });
     },
     bilibili:async () => {
@@ -56,7 +60,7 @@
     },
     csdn:async () => {
       await wait(() => document.querySelector("a[href*='activity.csdn.net/'] .title"));
-      return anchors("a[href*='activity.csdn.net/']", ".title").map(x=>({...x,blocked:x.link.includes("/writing")?"征文活动":""}));
+      return anchors("a[href*='activity.csdn.net/']", ".title").map(x=>({...x,kinds:x.link.includes("/writing")?["article"]:["video","article"]}));
     },
     yidian:async () => {
       await wait(() => document.querySelector(".topic-item .hot-clock-title"));
@@ -69,7 +73,7 @@
     },
     dayu:async () => {
       await wait(() => text(document.body).includes("有奖征文"));
-      return anchors("a[href*='collect/']", ".title").map(x=>({...x,blocked:"征文活动"}));
+      return anchors("a[href*='collect/']", ".title").map(x=>({...x,kinds:["article"]}));
     }
   };
   return JSON.stringify(await readers[platform]());

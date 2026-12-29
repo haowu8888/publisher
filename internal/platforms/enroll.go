@@ -18,10 +18,10 @@ import (
 
 // Enrollment is enabled only for an individually approved, free task on
 // the platform's own site. Never follow a payment or terms dialog.
-func Enroll(ctx context.Context, b *browser.Browser, plan activity.Plan, mode store.Mode) error {
+func Enroll(ctx context.Context, b *browser.Browser, plan activity.Plan, m store.Material, mode store.Mode) error {
 	a := plan.Offer
 	if a.Method == "link" && a.Platform == "xiaohongshu" {
-		return verifyXhsActivity(ctx, b, a)
+		return verifyXhsActivity(ctx, b, a, xhsTarget(m))
 	}
 	if !a.Custom && a.Platform == "baijiahao" && a.Method == "topic" {
 		return verifyBjhActivity(ctx, b, a)
@@ -67,7 +67,11 @@ func TopicSupported(platform string) bool {
 
 func TopicSupportedFor(platform string, kind store.Kind) bool {
 	if kind == store.KindArticle {
-		return platform == "weixin-channels" || platform == "sohuhao" || platform == "sohu"
+		switch platform {
+		case "xiaohongshu", "douyin", "kuaishou", "weixin-channels", "sohu", "sohuhao", "zhihu", "csdn":
+			return true
+		}
+		return false
 	}
 	return kind == store.KindVideo && TopicSupported(platform)
 }

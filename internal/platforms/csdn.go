@@ -141,6 +141,9 @@ func csdnArticle(ctx context.Context, b *browser.Browser, j Job) error {
 	if err := csdnSettings(ctx, page, m.Statement); err != nil {
 		return err
 	}
+	if err := j.checkActivity(page, `.modal__publish-article .mark_selection_title_el_tag .el-tag`); err != nil {
+		return err
+	}
 	if j.Mode == store.ModeReview {
 		j.Report("已填写完成，请在浏览器中检查后在发布设置里点「发布文章」" + note)
 		return nil

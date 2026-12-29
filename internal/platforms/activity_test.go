@@ -1,11 +1,13 @@
 package platforms
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"publisher/internal/activity"
+	"publisher/internal/store"
 
 	"github.com/go-rod/rod/lib/proto"
 )
@@ -47,10 +49,27 @@ func TestFitTitleZeroOrNegativeLimit(t *testing.T) {
 }
 
 func TestActivityFeeds(t *testing.T) {
-	body := `{"data":{"list":[{"id":"1605745","task_name":"视频挑战","task_subtitle":"分享工具","start_time":1798041600,"remain_time":600,"has_perm":1,"article_type":["video"],"topic_list":[{"title":"知识分享"}]},{"id":"999","task_name":"文章征集","article_type":["news"],"has_perm":1}]}}`
+	body := `{"data":{"list":[
+		{"id":"1605745","task_name":"视频挑战","task_subtitle":"分享工具","start_time":1798041600,"remain_time":600,"has_perm":1,"article_type":["video"],"topic_list":[{"title":"知识分享"}]},
+		{"id":"999","task_name":"文章征集","article_type":["news"],"has_perm":1},
+		{"id":"1000","task_name":"图文视频通吃","article_type":["video","news"],"has_perm":1},
+		{"id":"1001","task_name":"纯动态","article_type":["dynamic"],"has_perm":1}
+	]}}`
 	got, err := parseActivityFeed(ActivitySource("baijiahao"), []string{body})
-	if err != nil || len(got) != 2 || got[0].Topic != "知识分享" || got[0].Method != "topic" || got[1].Blocked == "" {
+	if err != nil || len(got) != 4 {
 		t.Fatalf("items=%+v err=%v", got, err)
+	}
+	if got[0].Topic != "知识分享" || got[0].Method != "topic" || !slices.Equal(got[0].Kinds, []store.Kind{store.KindVideo}) {
+		t.Fatalf("video task=%+v", got[0])
+	}
+	if got[1].Blocked != "" || got[1].RuleNote == "" || !slices.Equal(got[1].Kinds, []store.Kind{store.KindArticle}) {
+		t.Fatalf("article task=%+v", got[1])
+	}
+	if got[2].Blocked != "" || !got[2].Accepts(store.KindVideo) || !got[2].Accepts(store.KindArticle) {
+		t.Fatalf("mixed task=%+v", got[2])
+	}
+	if got[3].Blocked == "" {
+		t.Fatalf("unsupported task should be blocked: %+v", got[3])
 	}
 }
 
@@ -74,6 +93,29 @@ func TestXhsOfficialOpenCampaign(t *testing.T) {
 	}
 	if !items[0].OfficialOpen || !items[0].OpenEnded || items[0].VideoURL() == "" || items[1].Blocked == "" {
 		t.Fatal(items)
+	}
+	if !items[0].Accepts(store.KindVideo) || !items[0].Accepts(store.KindArticle) {
+		t.Fatalf("xiaohongshu official campaign should accept both video and article: %+v", items[0])
+	}
+	if !strings.Contains(items[0].PublishTargetURL("image"), "target=image") || !strings.Contains(items[0].PublishTargetURL("article"), "target=article") {
+		t.Fatalf("unexpected publish target urls: image=%q article=%q", items[0].PublishTargetURL("image"), items[0].PublishTargetURL("article"))
+	}
+}
+
+func TestXhsTargetAndArticleSupport(t *testing.T) {
+	if got := xhsTarget(store.Material{Kind: store.KindVideo}); got != "video" {
+		t.Fatalf("video target=%q", got)
+	}
+	if got := xhsTarget(store.Material{Kind: store.KindArticle, Images: []string{"a.png"}}); got != "image" {
+		t.Fatalf("image target=%q", got)
+	}
+	if got := xhsTarget(store.Material{Kind: store.KindArticle}); got != "article" {
+		t.Fatalf("article target=%q", got)
+	}
+	for _, p := range []string{"xiaohongshu", "douyin", "kuaishou", "weixin-channels", "sohu", "sohuhao", "zhihu", "csdn"} {
+		if !TopicSupportedFor(p, store.KindArticle) {
+			t.Fatalf("%s should support article campaigns", p)
+		}
 	}
 }
 func TestCheckActivityForm(t *testing.T) {

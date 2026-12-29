@@ -405,6 +405,9 @@ func zhArticle(ctx context.Context, b *browser.Browser, j Job) error {
 			return err
 		}
 	}
+	if err := zhCheckArticleActivity(page, j); err != nil {
+		return err
+	}
 	if j.Mode == store.ModeReview {
 		j.Report(reviewNote + note)
 		return nil
@@ -716,6 +719,38 @@ func zhArticleStatement(ctx context.Context, page *rod.Page, statement string) e
 		return errors.New("未找到「创作声明」")
 	}
 	return zhPickOption(ctx, page, "创作声明", statement)
+}
+
+func zhCheckArticleActivity(page *rod.Page, j Job) error {
+	p := j.Activity
+	if p == nil || p.Note != "" {
+		return nil
+	}
+	j.Report("核对活动话题：" + p.Offer.Topic)
+	result, err := page.Timeout(evalTimeout).Eval(`(tags) => {
+		const norm = (t) => t.replace(/[\u200b#＃]/g, "").trim().toLowerCase();
+		const label = [...document.querySelectorAll("label")].find((l) => norm(l.textContent) === "文章话题");
+		const names = [...(label?.parentElement.querySelectorAll("div > div + button") ?? [])]
+			.filter((b) => !b.closest("label"))
+			.map((b) => norm(b.previousElementSibling.textContent));
+		return tags.filter((tag) => !names.includes(norm(tag))).join("、");
+	}`, p.Offer.RequiredTopics())
+	if err == nil && result.Value.Str() == "" && p.Offer.Active(time.Now().Unix()) {
+		p.Selected = true
+		return nil
+	}
+	p.Note = "发布页未确认指定话题或活动已过期"
+	if err == nil && result.Value.Str() != "" {
+		p.Note = "发布页未确认话题：" + result.Value.Str()
+	}
+	if err != nil {
+		p.Note = fmt.Sprintf("核对活动失败：%v", err)
+	}
+	if p.Required {
+		return errors.New(p.Describe())
+	}
+	j.Report(p.Note + "，继续普通发布")
+	return nil
 }
 
 // zhArticleTopics puts the tags as the article's topics, 3 at most, in

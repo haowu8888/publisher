@@ -97,7 +97,7 @@ function card(a: Campaign) {
 }
 
 export const supports = (id: string) => ["bilibili","douyin","kuaishou","xiaohongshu","weixin-channels","sohu","sohuhao","csdn","baijiahao","zhihu"].includes(id);
-export const supportsArticle = (id:string) => ["weixin-channels","sohu","sohuhao"].includes(id);
+export const supportsArticle = (id:string) => ["xiaohongshu","douyin","kuaishou","weixin-channels","sohu","sohuhao","zhihu","csdn"].includes(id);
 
 function filtered(items: Campaign[]) {
   const { query, filter } = currentFilters();
@@ -132,7 +132,7 @@ function history(entries: ActivityInfo["entries"]){
 function historyRow(e: ActivityInfo["entries"][number]){
   const a=data!.items.find(a=>a.id===e.campaign);
   const task=state.tasks.find(t=>t.id===e.task);
-  const status=e.status==="skipped" ? "已跳过活动"+(task?.status==="success"?" · 视频已发布":"") :
+  const status=e.status==="skipped" ? "已跳过活动"+(task?.status==="success"?(e.kind==="article"?" · 图文已发布":" · 视频已发布"):"") :
     ({failed:"任务失败",submitted:"已投稿，待查收录",linked:"话题已核实，待查收录",review:"等待手动提交",confirmed:"已收录",rejected:"未收录"}[e.status] ?? e.status);
   const legacy=e.note==="活动含额外条件，请人工核实";
   const note=legacy?"旧版未记录触发的具体条件，可打开官方详情核对。":e.note;
