@@ -42,3 +42,37 @@ func TestVersionOfIgnoresDeadlineDrift(t *testing.T) {
 		t.Fatal("rule change should invalidate ranking fingerprint")
 	}
 }
+
+func TestRankingMatchedDistinguishesUnmatchedFromStale(t *testing.T) {
+	a := Campaign{ID: "douyin/1", Platform: "douyin"}
+	b := Campaign{ID: "xiaohongshu/1", Platform: "xiaohongshu"}
+	v := Video{ID: "v1", Kind: store.KindVideo}
+	var empty Ranking
+	if empty.Matched([]Campaign{a}) {
+		t.Fatal("empty ranking must not report matched")
+	}
+	if !empty.Matched(nil) {
+		t.Fatal("empty campaign list needs no matching")
+	}
+	legacy := Ranking{Fingerprint: "old-fp"}
+	if !legacy.Matched([]Campaign{a, b}) {
+		t.Fatal("legacy non-empty fingerprint should count as matched")
+	}
+	onlyA := Ranking{Platforms: map[string]PlatformRanking{
+		"douyin": {Fingerprint: Version(v, []Campaign{a})},
+	}}
+	if !onlyA.Matched([]Campaign{a}) {
+		t.Fatal("evaluated platform should count as matched")
+	}
+	if onlyA.Matched([]Campaign{b}) || onlyA.Matched([]Campaign{a, b}) {
+		t.Fatal("missing platform should report unmatched")
+	}
+	changedA := a
+	changedA.Rules = "新增要求"
+	if onlyA.Current(v, []Campaign{changedA}) {
+		t.Fatal("changed rules should invalidate Current")
+	}
+	if !onlyA.Matched([]Campaign{changedA}) {
+		t.Fatal("stale platform should still count as previously matched")
+	}
+}

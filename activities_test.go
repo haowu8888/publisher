@@ -364,3 +364,87 @@ func TestUpgradeCatalogKindsPreservesVideoCacheAndEnablesArticles(t *testing.T) 
 		t.Fatalf("expected only article pending (video cache preserved), got %+v", pending)
 	}
 }
+
+func TestMatchUnmatchedSkipsPreviouslyMatchedAndTracksCounts(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateSchedule(func(sc *store.Schedule) {
+		sc.Platforms = map[store.Kind][]string{store.KindVideo: {"douyin", "xiaohongshu"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := s.AddMaterials(
+		store.Material{ID: "m0", Kind: store.KindVideo, Title: "已匹配但活动变化"},
+		store.Material{ID: "m1", Kind: store.KindVideo, Title: "仅匹配过抖音"},
+		store.Material{ID: "m2", Kind: store.KindVideo, Title: "从未匹配过"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := activity.Open(filepath.Join(dir, "activities.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := time.Now().Add(time.Hour).Unix()
+	dyOld := activity.Campaign{ID: "custom/dy", Platform: "douyin", Name: "抖音活动", Topic: "开源", Method: "topic", Custom: true, End: end}
+	dyNew := dyOld
+	dyNew.Rules = "更新后的规则"
+	xhs := activity.Campaign{ID: "custom/xhs", Platform: "xiaohongshu", Name: "小红书活动", Topic: "AI", Method: "topic", Custom: true, End: end}
+
+	v0 := activity.Summary(ms[0])
+	v1 := activity.Summary(ms[1])
+	rank0 := (activity.Ranking{
+		Fingerprint: activity.Version(v0, []activity.Campaign{dyOld, xhs}),
+		Matches:     []activity.Match{},
+	}).Split(v0, []activity.Campaign{dyOld, xhs})
+	rank1 := (activity.Ranking{
+		Fingerprint: activity.Version(v1, []activity.Campaign{dyNew}),
+		Matches:     []activity.Match{},
+	}).Split(v1, []activity.Campaign{dyNew})
+
+	if err := catalog.Change(func(c activity.Catalog) (activity.Catalog, error) {
+		c.Items = []activity.Campaign{dyNew, xhs}
+		c.Matches[ms[0].ID] = rank0
+		c.Matches[ms[1].ID] = rank1
+		return c, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	x := &Activities{data: &Data{store: s}, catalog: catalog}
+	c := catalog.Read()
+
+	// Normal incremental match includes stale ms[0], partially matched ms[1], and brand-new ms[2].
+	if got := x.pending(c, matchScope{}); len(got) != 3 {
+		t.Fatalf("incremental pending expected 3, got %+v", got)
+	}
+	// Unmatched-only skips stale ms[0], includes ms[1] (missing xiaohongshu) and ms[2].
+	gotAll := x.pending(c, matchScope{unmatchedOnly: true})
+	if len(gotAll) != 2 || slices.ContainsFunc(gotAll, func(v activity.Video) bool { return v.ID == ms[0].ID }) {
+		t.Fatalf("unmatched global pending expected ms[1] & ms[2], got %+v", gotAll)
+	}
+	// On douyin, both ms[0] (stale) and ms[1] (matched) were matched before; only ms[2] is unmatched.
+	gotDY := x.pending(c, matchScope{platform: "douyin", unmatchedOnly: true})
+	if len(gotDY) != 1 || gotDY[0].ID != ms[2].ID {
+		t.Fatalf("unmatched douyin pending expected only ms[2], got %+v", gotDY)
+	}
+	// On xiaohongshu, ms[1] and ms[2] were never matched.
+	gotXHS := x.pending(c, matchScope{platform: "xiaohongshu", unmatchedOnly: true})
+	if len(gotXHS) != 2 {
+		t.Fatalf("unmatched xiaohongshu pending expected 2, got %+v", gotXHS)
+	}
+	// When analyzing only ms[1] in unmatchedOnly mode, staleCampaigns must only include xiaohongshu.
+	run := activityAnalysis{catalog: c, scope: matchScope{unmatchedOnly: true}}
+	items := run.staleCampaigns([]activity.Campaign{dyNew, xhs}, []activity.Video{v1})
+	if len(items) != 1 || items[0].Platform != "xiaohongshu" {
+		t.Fatalf("unmatched staleCampaigns expected only xiaohongshu, got %+v", items)
+	}
+	// Info counts must match pending counts.
+	info := x.Info()
+	if info.Unmatched != 2 || info.PlatformUnmatched["douyin"] != 1 || info.PlatformUnmatched["xiaohongshu"] != 2 {
+		t.Fatalf("info unmatched=%d platformUnmatched=%+v", info.Unmatched, info.PlatformUnmatched)
+	}
+}

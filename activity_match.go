@@ -19,12 +19,23 @@ import (
 )
 
 type matchScope struct {
-	material string
-	platform string
-	recheck  bool
+	material      string
+	platform      string
+	recheck       bool
+	unmatchedOnly bool
 }
 
 func (s matchScope) force() bool { return s.material != "" || s.recheck }
+
+func (s matchScope) needs(rank activity.Ranking, v activity.Video, items []activity.Campaign) bool {
+	if s.force() {
+		return true
+	}
+	if s.unmatchedOnly {
+		return !rank.Matched(items)
+	}
+	return !rank.Current(v, items)
+}
 
 func (s matchScope) filters(ids []string) []string {
 	if s.platform == "" {
@@ -52,7 +63,7 @@ func (x *Activities) pending(c activity.Catalog, scope matchScope) []activity.Vi
 			continue
 		}
 		v := activity.Summary(m)
-		if scope.force() || !c.Matches[v.ID].Current(v, byKind[m.Kind]) {
+		if scope.needs(c.Matches[v.ID], v, byKind[m.Kind]) {
 			pending = append(pending, v)
 		}
 	}
@@ -155,7 +166,9 @@ func (run activityAnalysis) staleCampaigns(items []activity.Campaign, videos []a
 	groups := activity.ByPlatform(items)
 	stale := map[string]bool{}
 	for id, group := range groups {
-		stale[id] = slices.ContainsFunc(videos, func(v activity.Video) bool { return !run.catalog.Matches[v.ID].Current(v, group) })
+		stale[id] = slices.ContainsFunc(videos, func(v activity.Video) bool {
+			return run.scope.needs(run.catalog.Matches[v.ID], v, group)
+		})
 	}
 	out := []activity.Campaign{}
 	for _, a := range items {

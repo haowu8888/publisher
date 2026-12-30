@@ -49,6 +49,23 @@ func (r Ranking) Current(v Video, items []Campaign) bool {
 	return true
 }
 
+// Matched reports whether this material has ever been evaluated for every
+// platform present in items, even if cached fingerprints have since gone stale.
+func (r Ranking) Matched(items []Campaign) bool {
+	if len(items) == 0 {
+		return true
+	}
+	if len(r.Platforms) == 0 {
+		return r.Fingerprint != ""
+	}
+	for id := range ByPlatform(items) {
+		if r.Platforms[id].Fingerprint == "" {
+			return false
+		}
+	}
+	return true
+}
+
 func (r Ranking) Visible(v Video, items []Campaign) ([]Match, bool) {
 	if len(r.Platforms) == 0 && r.Fingerprint == Version(v, items) {
 		return r.Matches, true

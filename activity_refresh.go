@@ -34,6 +34,10 @@ func (x *Activities) Match(id string) error {
 	return x.launch("正在匹配素材", "", func(ctx context.Context) error { return x.analyze(ctx, matchScope{material: id}) })
 }
 
+func (x *Activities) MatchUnmatched() error {
+	return x.launch("匹配未匹配素材", "", func(ctx context.Context) error { return x.analyze(ctx, matchScope{unmatchedOnly: true}) })
+}
+
 func (x *Activities) RefreshPlatform(id string) error {
 	if err := x.checkActivityPlatform(id); err != nil {
 		return err
@@ -54,6 +58,14 @@ func (x *Activities) MatchPlatform(id string) error {
 	}
 	return x.launch("匹配活动 · "+platforms.ActivitySource(id).Name, id,
 		func(ctx context.Context) error { return x.analyze(ctx, matchScope{platform: id}) })
+}
+
+func (x *Activities) MatchUnmatchedPlatform(id string) error {
+	if err := x.checkActivityPlatform(id); err != nil {
+		return err
+	}
+	return x.launch("匹配未匹配素材 · "+platforms.ActivitySource(id).Name, id,
+		func(ctx context.Context) error { return x.analyze(ctx, matchScope{platform: id, unmatchedOnly: true}) })
 }
 
 func (x *Activities) RematchPlatform(id string) error {

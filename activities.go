@@ -12,6 +12,7 @@ import (
 	"publisher/internal/activity"
 	"publisher/internal/platforms"
 	"publisher/internal/radar"
+	"publisher/internal/schedule"
 	"publisher/internal/store"
 
 	"github.com/egoist/mygo"
@@ -39,8 +40,10 @@ type ActivityInfo struct {
 	Error         string                      `json:"error"`
 	ErrorPlatform string                      `json:"errorPlatform,omitempty"`
 	Updated       int64                       `json:"updated"`
-	Ignored       map[string]bool             `json:"ignored"`
-	Available     map[string]bool             `json:"available"`
+	Ignored           map[string]bool             `json:"ignored"`
+	Available         map[string]bool             `json:"available"`
+	Unmatched         int                         `json:"unmatched"`
+	PlatformUnmatched map[string]int              `json:"platformUnmatched,omitempty"`
 }
 
 func newActivities(path string, d *Data, r *radar.Radar) (*Activities, error) {
@@ -75,7 +78,7 @@ func (x *Activities) Info() ActivityInfo {
 	x.mu.Lock()
 	stage := x.stage
 	x.mu.Unlock()
-	out := ActivityInfo{Policy: c.Policy, Stage: stage, Error: c.Error, ErrorPlatform: c.ErrorPlatform, Updated: c.Updated, Matches: map[string][]activity.Match{}, Items: []activity.Campaign{}, Sources: []activity.Source{}, Entries: []activity.Entry{}, Ignored: map[string]bool{}, Available: map[string]bool{}}
+	out := ActivityInfo{Policy: c.Policy, Stage: stage, Error: c.Error, ErrorPlatform: c.ErrorPlatform, Updated: c.Updated, Matches: map[string][]activity.Match{}, Items: []activity.Campaign{}, Sources: []activity.Source{}, Entries: []activity.Entry{}, Ignored: map[string]bool{}, Available: map[string]bool{}, PlatformUnmatched: map[string]int{}}
 	now := time.Now()
 	for _, id := range ids {
 		src := platforms.ActivitySource(id)
@@ -100,13 +103,29 @@ func (x *Activities) Info() ActivityInfo {
 	}
 	sc := x.data.store.Schedule()
 	items := map[store.Kind][]activity.Campaign{}
+	byPlatform := map[store.Kind]map[string][]activity.Campaign{}
 	for _, kind := range store.Kinds {
 		items[kind] = activity.CandidatesFor(c, sc.Platforms[kind], kind)
+		byPlatform[kind] = activity.ByPlatform(items[kind])
 	}
 	for _, v := range x.data.store.Materials() {
 		rank, ok := c.Matches[v.ID]
 		if matches, known := rank.Visible(activity.Summary(v), items[v.Kind]); ok && known {
 			out.Matches[v.ID] = slices.DeleteFunc(slices.Clone(matches), func(m activity.Match) bool { return c.Ignored[m.ID] })
+		}
+	}
+	for _, m := range schedule.Pending(x.data.store, sc) {
+		if !m.ScheduledAt.IsZero() || len(items[m.Kind]) == 0 {
+			continue
+		}
+		rank := c.Matches[m.ID]
+		if !rank.Matched(items[m.Kind]) {
+			out.Unmatched++
+		}
+		for pid, group := range byPlatform[m.Kind] {
+			if !rank.Matched(group) {
+				out.PlatformUnmatched[pid]++
+			}
 		}
 	}
 	return out

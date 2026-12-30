@@ -33,6 +33,8 @@ export interface ActivityInfo {
   updated: number;
   ignored: Record<string, boolean>;
   available: Record<string, boolean>;
+  unmatched: number;
+  platformUnmatched?: Record<string, number>;
 }
 
 export interface ActivitySource {
@@ -1219,6 +1221,12 @@ export const Activities = {
   },
   matchPlatform(id: string): Promise<void> {
     return call("Activities.MatchPlatform", id);
+  },
+  matchUnmatched(): Promise<void> {
+    return call("Activities.MatchUnmatched");
+  },
+  matchUnmatchedPlatform(id: string): Promise<void> {
+    return call("Activities.MatchUnmatchedPlatform", id);
   },
   refresh(): Promise<void> {
     return call("Activities.Refresh");
