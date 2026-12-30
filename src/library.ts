@@ -385,7 +385,7 @@ function wordHits(hits: Hit[]) {
 export function materialTasks(m: Material) {
   const tasks = state.tasks.filter((t) => t.materialId === m.id);
   if (tasks.length === 0) return "";
-  return `<div class="section"><h3>发布记录</h3>${taskTable(tasks, false)}</div>`;
+  return `<div class="section"><h3>发布记录</h3>${taskTable(tasks, "material")}</div>`;
 }
 
 export function refreshLibraryTasks() {

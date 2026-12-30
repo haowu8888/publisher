@@ -55,13 +55,12 @@ import {
   renderBadge,
   renderStatsBadge,
   state,
-  taskKind,
   taskTitle,
   toast,
   view,
 } from "./state";
 import type { View } from "./state";
-import { patchTaskRow, renderTasks, retryable } from "./tasks";
+import { patchTaskRow, renderTasks, retryableTasks } from "./tasks";
 import { $, busy, mb } from "./util";
 
 // ---- Navigation ----
@@ -329,6 +328,10 @@ view.addEventListener("click", async (e) => {
   if (d.zoom !== undefined) return saveUI({ zoom: d.zoom === "100" ? 0 : Number(d.zoom) });
   if (d.statsSort) {
     state.statsSort = d.statsSort as "time" | "views";
+    return render();
+  }
+  if (d.taskScope) {
+    state.taskScope = d.taskScope as typeof state.taskScope;
     return render();
   }
   if (d.taskStatus !== undefined) {
@@ -622,7 +625,7 @@ view.addEventListener("click", async (e) => {
       await attempt(() => Accounts.closeBrowser());
       return toast("已关闭自动化浏览器");
     case "retry-failed": {
-      const failed = state.tasks.filter((t) => taskKind(t) === state.kind && retryable(t));
+      const failed = retryableTasks();
       const names = failed.map((t) => `${platformName(t.platform)}：${taskTitle(t)}`);
       if (!failed.length || !(await ask(`把 ${failed.length} 个失败的任务重新排队发布？`, { title: "重试失败的任务", ok: "重新排队", detail: names }))) return;
       for (const t of failed) await attempt(() => Publisher.retry(t.id));

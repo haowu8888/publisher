@@ -38,8 +38,9 @@ export const state = {
   dataDailyOpen: true,
   dataWorksOpen: true,
   dataHideIdle: false,
-  // How the 任务 page filters by status.
-  taskStatus: "" as "" | "review" | "failed" | "active" | "success",
+  // How the 任务 page filters by kind and status.
+  taskScope: "all" as "all" | "video" | "article",
+  taskStatus: "" as "" | "active" | "review" | "success" | "failed" | "canceled",
 };
 
 export const view = $("#view");
