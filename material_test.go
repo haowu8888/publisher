@@ -210,8 +210,8 @@ func TestMaterialFiles(t *testing.T) {
 			}
 		}
 	}
-	touch("EP1.mp4", "EP1_caption.txt", "EP1.jpg", "EP1.来源.md", "EP10.mp4", "EP10.来源.md", "EP10.jpg", "封面.png",
-		"文章.md", "文章/1.png", "文章/2.png", "其他.md")
+	touch("EP1.mp4", "EP1_caption.txt", "EP1.jpg", "EP1.来源.md", "EP1.srt", "EP10.mp4", "EP10.来源.md", "EP10.jpg", "EP10.srt", "封面.png",
+		"文章.md", "文章/1.png", "文章/2.png", "文章.srt", "其他.md")
 	r := importRules(store.Import{})
 	rel := func(files []string) []string {
 		out := []string{}
@@ -223,7 +223,7 @@ func TestMaterialFiles(t *testing.T) {
 		return out
 	}
 	video := store.Material{Kind: store.KindVideo, VideoPath: filepath.Join(dir, "EP1.mp4"), CoverPath: filepath.Join(dir, "封面.png")}
-	if got, want := rel(materialFiles(video, r)), []string{"EP1.jpg", "EP1.mp4", "EP1.来源.md", "EP1_caption.txt"}; !slices.Equal(got, want) {
+	if got, want := rel(materialFiles(video, r)), []string{"EP1.jpg", "EP1.mp4", "EP1.srt", "EP1.来源.md", "EP1_caption.txt"}; !slices.Equal(got, want) {
 		t.Errorf("video files = %q, want %q", got, want)
 	}
 	article := store.Material{Kind: store.KindArticle, ArticlePath: filepath.Join(dir, "文章.md"), CoverPath: filepath.Join(dir, "文章", "1.png")}

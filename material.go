@@ -56,12 +56,6 @@ func importRules(im store.Import) rules {
 // for its caption, would be published as it is.
 func (r rules) settle() time.Duration { return time.Duration(r.Settle) * time.Minute }
 
-// captions are the files the caption of the video at p may be in.
-func (r rules) captions(p string) []string {
-	stem := strings.TrimSuffix(p, filepath.Ext(p))
-	return []string{stem + r.CaptionSuffix + ".txt", stem + ".txt"}
-}
-
 // newMaterial makes a material of the video or article at p, or returns
 // false for another kind of file, as a video's caption. A video takes its
 // title, description and tags from a caption file beside it
@@ -118,102 +112,6 @@ func newMaterial(p string, im store.Import) (store.Material, bool, error) {
 	return m, true, nil
 }
 
-// siblingCover returns an image next to p with the same base name, or
-// that plus the cover suffix, so a cover exported beside a video is picked
-// up on import.
-func (r rules) siblingCover(p string) string {
-	stem := strings.TrimSuffix(p, filepath.Ext(p))
-	for _, name := range []string{stem + r.CoverSuffix, stem} {
-		for _, ext := range imageExts {
-			if _, err := os.Stat(name + "." + ext); err == nil {
-				return name + "." + ext
-			}
-		}
-	}
-	return ""
-}
-
-// materialFiles lists the files on disk that make up m: its video or
-// article and what goes with it by name — a video's captions and notes
-// ("x.来源.md"), the cover beside it, an article's folder of pictures — and
-// its cover when it is in that folder. A cover or pictures picked from
-// elsewhere may serve others and are left out.
-func materialFiles(m store.Material, r rules) []string {
-	main := m.VideoPath
-	if main == "" {
-		main = m.ArticlePath
-	}
-	out := []string{}
-	if main == "" {
-		return out
-	}
-	stem := strings.TrimSuffix(main, filepath.Ext(main))
-	files := []string{main, r.siblingCover(main)}
-	if m.Kind == store.KindVideo {
-		files = append(files, r.captions(main)...)
-		prefix := filepath.Base(stem) + "."
-		entries, _ := os.ReadDir(filepath.Dir(main))
-		for _, e := range entries {
-			if n := e.Name(); e.Type().IsRegular() && strings.HasPrefix(n, prefix) && strings.EqualFold(filepath.Ext(n), ".md") && isNote(n) {
-				files = append(files, filepath.Join(filepath.Dir(main), n))
-			}
-		}
-	} else if info, err := os.Stat(stem); err == nil && info.IsDir() {
-		files = append(files, stem)
-	}
-	if m.CoverPath != "" && filepath.Dir(m.CoverPath) == stem {
-		files = append(files, m.CoverPath)
-	}
-	for _, f := range files {
-		if f == "" || slices.Contains(out, f) || strings.HasPrefix(f, stem+string(filepath.Separator)) && slices.Contains(out, stem) {
-			continue
-		}
-		if _, err := os.Stat(f); err == nil {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-// articleImages returns the pictures in the folder beside the article at
-// p with its name, in natural order, and its cover: the one named
-// ImageCover, else the first.
-func (r rules) articleImages(p string) (images []string, cover string) {
-	dir := strings.TrimSuffix(p, filepath.Ext(p))
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, ""
-	}
-	for _, e := range entries {
-		if e.IsDir() || !isImage(e.Name()) {
-			continue
-		}
-		f := filepath.Join(dir, e.Name())
-		if strings.EqualFold(baseName(f), r.ImageCover) {
-			cover = f
-			continue
-		}
-		images = append(images, f)
-	}
-	slices.SortFunc(images, func(a, b string) int {
-		if naturalLess(filepath.Base(a), filepath.Base(b)) {
-			return -1
-		}
-		return 1
-	})
-	if cover == "" && len(images) > 0 {
-		cover = images[0]
-	}
-	return images, cover
-}
-
-// isImage reports whether a file name is of a picture platforms take.
-func isImage(name string) bool {
-	return slices.Contains(imageExts, strings.ToLower(strings.TrimPrefix(filepath.Ext(name), ".")))
-}
-
-var imageExts = []string{"jpg", "jpeg", "png", "webp"}
-
 type caption struct {
 	title, description string
 	tags               []string
@@ -231,23 +129,6 @@ func (r rules) readCaption(p string) (caption, bool) {
 		}
 	}
 	return caption{}, false
-}
-
-// isCaption reports whether the text file at p goes with a video beside
-// it, and so is no article: its caption, where readCaption looks for one,
-// or notes named after it, as "x.来源.md" for "x.mp4". Dropped on the
-// window or synced with its video, it would be published as one. That
-// holds with captions unread too.
-func (r rules) isCaption(p string) bool {
-	stem := strings.TrimSuffix(p, filepath.Ext(p))
-	for _, video := range []string{stem, strings.TrimSuffix(stem, r.CaptionSuffix), strings.TrimSuffix(stem, filepath.Ext(stem))} {
-		for _, ext := range videoExts {
-			if _, err := os.Stat(video + "." + ext); err == nil {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (r rules) parseCaption(s string) caption {
