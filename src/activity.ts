@@ -123,10 +123,11 @@ function tools(items: Campaign[], showPlatform = false){
 }
 
 function sourceRow(s: ActivityInfo["sources"][number], activeCount: number, showJump = false){
+  const busy = !!data?.stage;
   return `<div class="ac-line">
     <button class="link" data-rlink="${esc(s.url)}">${esc(s.name)} ↗</button><span>${esc(s.note)}</span>
     ${s.error ? `<small class="err">${esc(s.error)}</small>` : `<small class="muted">${s.checked ? date(s.checked)+" · "+activeCount+" 条" : "未自动读取"}</small>`}
-    ${showJump ? `<button class="ghost sm" data-ac="platform" data-id="${esc(s.platform)}">查看</button>` : ""}
+    ${showJump ? `<div class="row">${s.canRefresh ? `<button class="ghost sm" data-ac="refresh-platform" data-ac-busy data-id="${esc(s.platform)}" ${busy ? "disabled" : ""} title="只读取${esc(s.name)}活动">刷新</button>` : ""}<button class="ghost sm" data-ac="platform" data-id="${esc(s.platform)}">查看</button></div>` : ""}
   </div>`;
 }
 
@@ -215,7 +216,7 @@ function platformPanel(d: ActivityInfo) {
     : `<div class="ac-platform-actions">
       <small class="muted">${source!.error?"本平台最近一次读取失败":source!.checked ? "本平台读取于 "+new Date(source!.checked*1000).toLocaleString("zh-CN") : "本平台尚未自动读取"}</small>
       <div class="row">
-        <button data-ac="refresh-platform" data-ac-busy data-ac-unsupported="${source!.canRefresh?"0":"1"}" data-id="${esc(source!.platform)}" ${d.stage || !source!.canRefresh ? "disabled" : ""} title="${source!.canRefresh?"只读取当前平台活动":"当前平台尚未接入活动读取入口"}">刷新本平台</button>
+        <button data-ac="refresh-platform" data-ac-busy data-ac-unsupported="${source!.canRefresh?"0":"1"}" data-id="${esc(source!.platform)}" ${d.stage || !source!.canRefresh ? "disabled" : ""} title="${source!.canRefresh?`只读取${esc(source!.name)}活动`:"当前平台尚未接入活动读取入口"}">刷新当前平台</button>
         <button data-ac="match-platform-unmatched" data-ac-busy data-ac-empty="${platUnmatched?"0":"1"}" data-id="${esc(source!.platform)}" ${d.stage || !platUnmatched ? "disabled" : ""} title="${platUnmatched?"只匹配当前平台从未匹配过的待发素材":"当前平台没有未匹配过的待发素材"}">匹配未匹配素材${platUnmatched?`（${platUnmatched}）`:""}</button>
         <button data-ac="match-platform" data-ac-busy data-id="${esc(source!.platform)}" ${d.stage?"disabled":""} title="只匹配未缓存或有变化的待发素材，节省 Token">匹配本平台</button>
         <button class="ghost" data-ac="rematch-platform" data-ac-busy data-id="${esc(source!.platform)}" ${d.stage?"disabled":""} title="忽略已有缓存，用大模型重新匹配当前平台全部待发素材">强制重算</button>
@@ -252,16 +253,20 @@ export function renderActivities(){
   if (!d) return void (view.innerHTML = '<div class="empty">正在读取活动…</div>');
   const panel = platformPanel(d);
   const overview = isOverview();
+  const source = overview ? undefined : d.sources.find(s => s.platform === platform);
   const canAdd = overview
     ? d.sources.some(s => supports(s.platform))
-    : d.sources.some(s => s.platform === platform && supports(s.platform));
+    : !!source && supports(source.platform);
   const addLabel = overview ? "添加活动" : "添加本平台活动";
+  const refreshButtons = source
+    ? `<button data-ac="refresh" data-ac-busy ${d.stage?"disabled":""}>刷新全部平台</button><button class="primary" data-ac="refresh-platform" data-ac-busy data-ac-unsupported="${source.canRefresh?"0":"1"}" data-id="${esc(source.platform)}" ${d.stage || !source.canRefresh ? "disabled" : ""} title="${source.canRefresh?`只读取${esc(source.name)}活动`:"当前平台尚未接入活动读取入口"}">刷新当前平台</button>`
+    : `<button class="primary" data-ac="refresh" data-ac-busy ${d.stage?"disabled":""}>刷新全部平台</button>`;
   view.innerHTML = `<div class="view-head"><h2>活动助手</h2><small class="muted" id="ac-stage">${esc(d.stage || (d.updated ? new Date(d.updated*1000).toLocaleString("zh-CN") : "等待首次读取"))}</small>
     <button class="ghost sm" data-ac="cancel" id="ac-cancel" ${d.stage?"":"hidden"}>取消</button>
     <button data-ac="policy">设置</button>
     ${canAdd ? `<button data-ac="edit">${addLabel}</button>` : ''}
     <button data-ac="match-unmatched" data-ac-busy data-ac-empty="${d.unmatched?"0":"1"}" ${d.stage || !d.unmatched ? "disabled" : ""} title="${d.unmatched?"只匹配从未匹配过的待发素材，跳过已匹配过的素材":"当前没有未匹配过的待发素材"}">匹配未匹配素材${d.unmatched?`（${d.unmatched}）`:""}</button>
-    <button data-ac="match" data-ac-busy ${d.stage?"disabled":""} title="匹配未缓存或活动/内容有变化的全部待发素材">匹配全部素材</button><button class="primary" data-ac="refresh" data-ac-busy ${d.stage?"disabled":""}>刷新全部平台</button></div>
+    <button data-ac="match" data-ac-busy ${d.stage?"disabled":""} title="匹配未缓存或活动/内容有变化的全部待发素材">匹配全部素材</button>${refreshButtons}</div>
     <div class="view-body">${panel}</div>`;
   for (const id of ["ac-filter", "ac-search"]) document.getElementById(id)?.addEventListener("input", updateGrid);
 }
