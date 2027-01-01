@@ -74,7 +74,7 @@ func chooseActivity(j platforms.Job, plans []activity.Plan, check func(activity.
 }
 
 func addedTopics(existing []string, a activity.Campaign) []string {
-	if a.Method == activity.ChannelEvent {
+	if a.PickerMethod() {
 		return nil
 	}
 	var added []string
@@ -126,6 +126,8 @@ func outcome(t store.Task, p activity.Plan, err error) activity.Entry {
 		e.Status, e.Note = "submitted", "已带活动话题，待平台确认"
 		if p.Offer.Method == activity.ChannelEvent {
 			e.Note = "发布时已选择活动，待平台确认"
+		} else if p.Offer.Method == activity.JuejinTheme {
+			e.Note = "发布时已选择创作话题，待平台确认"
 		}
 	default:
 		e.Status, e.Note = "skipped", "未核实活动关联"

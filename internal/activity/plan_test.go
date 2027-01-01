@@ -223,3 +223,42 @@ func TestXiaohongshuArticleAndBaijiahaoGuard(t *testing.T) {
 		t.Fatal("adding Kinds to an existing campaign should not invalidate video cache")
 	}
 }
+
+func TestJuejinThemeArticleCampaign(t *testing.T) {
+	now := time.Now()
+	theme := Campaign{
+		ID:           "juejin/7509033842892603419",
+		Platform:     "juejin",
+		Name:         "AI 编程",
+		Method:       JuejinTheme,
+		OfficialOpen: true,
+		OpenEnded:    true,
+		Kinds:        []store.Kind{store.KindArticle},
+	}
+	c := Catalog{
+		Items:   []Campaign{theme},
+		Policy:  Policy{Enabled: true},
+		Matches: map[string]Ranking{},
+		Sources: map[string]Source{"juejin": {Checked: now.Unix()}},
+	}
+	if reason := c.AvailabilityFor(theme, store.KindArticle, now); reason != "" {
+		t.Fatalf("juejin theme with space should be available: %s", reason)
+	}
+	if got := CandidatesFor(c, []string{"juejin"}, store.KindVideo); len(got) != 0 {
+		t.Fatalf("video should not match juejin article theme: %+v", got)
+	}
+	items := CandidatesFor(c, []string{"juejin"}, store.KindArticle)
+	if len(items) != 1 || items[0].ID != theme.ID {
+		t.Fatalf("article candidates=%+v", items)
+	}
+	m := store.Material{ID: "art1", Kind: store.KindArticle, Title: "AI 编程实践", Tags: []string{"人工智能", "大模型"}}
+	c.Matches[m.ID] = Ranking{Fingerprint: Version(Summary(m), items), Matches: []Match{{ID: theme.ID, Score: 92, Reason: "切题"}}}
+	plans := c.Plans(Request{Video: m, Platform: "juejin", Platforms: []string{"juejin"}, Now: now})
+	if len(plans) != 1 || plans[0].Offer.ID != theme.ID {
+		t.Fatalf("juejin plans=%+v", plans)
+	}
+	// PickerMethod must not inject theme name into article technical tags.
+	if tags := plans[0].Tags(m.Tags); !slices.Equal(tags, []string{"人工智能", "大模型"}) {
+		t.Fatalf("unexpected tags=%v", tags)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"publisher/internal/activity"
 	"publisher/internal/browser"
 	"publisher/internal/store"
 
@@ -62,7 +63,13 @@ func juejinSummary(m store.Material) string {
 // review leaves open for the user to submit.
 func publishJuejin(ctx context.Context, b *browser.Browser, j Job) error {
 	m := j.Material
-	page, err := openForm(ctx, b, juejinEditor, j)
+	editorURL := juejinEditor
+	if j.Activity != nil && j.Activity.Note == "" && j.Activity.Offer.Method == activity.JuejinTheme {
+		if u := juejinPublishURL(j.Activity.Offer); u != "" {
+			editorURL = u
+		}
+	}
+	page, err := openForm(ctx, b, editorURL, j)
 	if err != nil {
 		return err
 	}
@@ -94,11 +101,14 @@ func publishJuejin(ctx context.Context, b *browser.Browser, j Job) error {
 	if err := clickVisible(ctx, page, `.publish-popup .category-list .item`, "^"+juejinCategory+"$", 5*time.Second); err != nil {
 		return fmt.Errorf("分类里没有「%s」", juejinCategory)
 	}
-	if err := juejinTags(ctx, page, m.Tags); err != nil {
+	if err := juejinTags(ctx, page, j); err != nil {
 		return err
 	}
 	note, err := setCover(ctx, page, j, juejinCover)
 	if err != nil {
+		return err
+	}
+	if err := juejinApplyActivity(ctx, page, j); err != nil {
 		return err
 	}
 	summary, err := find(page, `.publish-popup [class*=summary] textarea`, 5*time.Second)
@@ -194,7 +204,8 @@ const juejinBody = `async (text) => {
 
 // juejinTags picks the tags: typing in the tag box lists Juejin's tags
 // like it, of which the one named so is taken.
-func juejinTags(ctx context.Context, page *rod.Page, tags []string) error {
+func juejinTags(ctx context.Context, page *rod.Page, j Job) error {
+	tags := j.Material.Tags
 	in, err := find(page, `.publish-popup .form-item:nth-child(3) .tag-input input.byte-select__input`, 5*time.Second)
 	if err != nil {
 		return errors.New("未找到标签输入框")
@@ -224,7 +235,11 @@ func juejinTags(ctx context.Context, page *rod.Page, tags []string) error {
 		if count() == juejinTagMax {
 			break
 		}
-		if err := add(strings.TrimSpace(t)); err != nil {
+		t = strings.TrimSpace(t)
+		if t == "" || j.activityTopic(t) {
+			continue
+		}
+		if err := add(t); err != nil {
 			return err
 		}
 	}

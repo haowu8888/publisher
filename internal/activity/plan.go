@@ -126,7 +126,7 @@ func (c Catalog) Availability(a Campaign, now time.Time) string {
 	if a.End == 0 && !a.OpenEnded {
 		return "截止日期待核实"
 	}
-	if a.Method != ChannelEvent && (a.Topic == "" || !topicName.MatchString(a.Topic)) {
+	if !a.PickerMethod() && (a.Topic == "" || !topicName.MatchString(a.Topic)) {
 		return "未确认指定话题"
 	}
 	if a.Method == "link" && a.VideoURL() == "" {
@@ -149,6 +149,9 @@ func (c Catalog) automaticIssue(a Campaign, now time.Time) string {
 	if a.Platform == "weixin-channels" && a.Method == ChannelEvent && a.OfficialOpen {
 		return ""
 	}
+	if a.Platform == "juejin" && a.Method == JuejinTheme && a.OfficialOpen {
+		return ""
+	}
 	if a.Platform == "sohuhao" && a.Method == "topic" && a.RulesChecked {
 		return ""
 	}
@@ -168,7 +171,7 @@ func (c Catalog) automaticIssue(a Campaign, now time.Time) string {
 }
 
 func (p Plan) Tags(tags []string) []string {
-	if p.Offer.Method == ChannelEvent {
+	if p.Offer.PickerMethod() {
 		return slices.Clone(tags)
 	}
 	out := p.Offer.RequiredTopics()

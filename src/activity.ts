@@ -19,7 +19,7 @@ const date = (s: number) => new Date(s * 1000).toLocaleDateString("zh-CN");
 const ignored = (a: Campaign) => !!data?.ignored?.[a.id];
 const configured = (a: Campaign) => !!data?.available?.[a.id];
 const automatic = (a: Campaign) => configured(a) && !!data?.policy.enabled && !a.original && !ignored(a) && a.remaining !== 0;
-const method = (a: Campaign) => a.blocked || a.ruleNote || ({claim:"先领任务",signup:"先报名",track:"平台自动统计",link:"官方投稿入口",topic:"指定话题",manual:"需核对规则","channel-event":"发布页选择活动"}[a.method] ?? "待确认");
+const method = (a: Campaign) => a.blocked || a.ruleNote || ({claim:"先领任务",signup:"先报名",track:"平台自动统计",link:"官方投稿入口",topic:"指定话题",manual:"需核对规则","channel-event":"发布页选择活动","juejin-theme":"发布页选择创作话题"}[a.method] ?? "待确认");
 const kinds = (a: Campaign) => a.kinds?.length ? a.kinds : ["video"] as const;
 export const campaignData = () => data;
 
@@ -93,14 +93,15 @@ function card(a: Campaign, showPlatform = false) {
       }).join("")}</details>` : ""}
     <div class="row ac-actions">
       ${a.link ? `<button class="link" data-rlink="${esc(a.link)}">官方详情 ↗</button>` : ""}
-      ${!hidden && !a.blocked && !["track","channel-event"].includes(a.method) && supports(a.platform) ? `<button class="ghost sm" data-ac="edit" data-id="${esc(a.id)}">设置参加方式</button>` : ""}
+      ${!hidden && !a.blocked && !["track","channel-event","juejin-theme"].includes(a.method) && supports(a.platform) ? `<button class="ghost sm" data-ac="edit" data-id="${esc(a.id)}">设置参加方式</button>` : ""}
       ${a.custom && !hidden ? `<button class="ghost sm danger" data-ac="remove" data-id="${esc(a.id)}">移除</button>` : ""}
       <button class="ghost sm" data-ac="${hidden ? "restore" : "ignore"}" data-id="${esc(a.id)}" title="${hidden ? (expired ? "恢复后因活动已截止，不会出现在进行中列表" : "恢复显示和参与设置") : "隐藏此活动，后续发布跳过它"}">${hidden ? "恢复" : "不参加"}</button>
     </div></article>`;
 }
 
-export const supports = (id: string) => ["bilibili","douyin","kuaishou","xiaohongshu","weixin-channels","sohu","sohuhao","csdn","baijiahao","zhihu"].includes(id);
-export const supportsArticle = (id:string) => ["xiaohongshu","douyin","kuaishou","weixin-channels","sohu","sohuhao","zhihu","csdn"].includes(id);
+export const supports = (id: string) => ["bilibili","douyin","kuaishou","xiaohongshu","weixin-channels","sohu","sohuhao","csdn","baijiahao","zhihu","juejin"].includes(id);
+export const supportsVideo = (id: string) => supports(id) && id !== "juejin";
+export const supportsArticle = (id:string) => ["xiaohongshu","douyin","kuaishou","weixin-channels","sohu","sohuhao","zhihu","csdn","juejin"].includes(id);
 
 function filtered(items: Campaign[], showPlatform = false) {
   const { query, filter } = currentFilters();
@@ -332,7 +333,7 @@ export async function activityClick(el:HTMLButtonElement){
 export function activityField(m:Material){
   const d=data;
   const scheduled = state.schedule?.schedule.platforms[m.kind] ?? [];
-  const list=d?.sources.filter(s=>scheduled.includes(s.platform) && (m.kind==="article" ? supportsArticle(s.platform) : supports(s.platform)))??[];
+  const list=d?.sources.filter(s=>scheduled.includes(s.platform) && (m.kind==="article" ? supportsArticle(s.platform) : supportsVideo(s.platform)))??[];
   if (!list.length) return "";
   const matches=d?.matches[m.id]??[];
   const summary=matches.length?`${matches.length} 个候选活动`:d?.matches[m.id]?"暂无符合条件的活动":d?.policy.enabled?"尚未手动匹配":"自动参与已关闭";

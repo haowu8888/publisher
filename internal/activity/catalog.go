@@ -45,7 +45,14 @@ type Campaign struct {
 	Organizer    string       `json:"organizer,omitempty"`
 }
 
-const ChannelEvent = "channel-event"
+const (
+	ChannelEvent = "channel-event"
+	JuejinTheme  = "juejin-theme"
+)
+
+func (a Campaign) PickerMethod() bool {
+	return a.Method == ChannelEvent || a.Method == JuejinTheme
+}
 
 func (a Campaign) Accepts(kind store.Kind) bool {
 	if len(a.Kinds) == 0 {

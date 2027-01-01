@@ -31,6 +31,7 @@ var campaignPages = map[string]activityPage{
 	"csdn":            {"https://mp.csdn.net/", "", "创作活动，以征文为主"},
 	"yidian":          {"https://mp.yidianzixun.com/#/Home", "", "首页创作打卡任务"},
 	"dayu":            {"https://mp.dayu.com/dashboard/collect", "", "活动约稿"},
+	"juejin":          {juejinTopicURL, "", "创作灵感中的创作话题与进行中活动，发布文章时自动选择对应创作话题"},
 	"weixin-channels": {channelVideoForm, "", "从视频和图文发布页的「活动」搜索读取，发布时选择对应活动"},
 	"sohu":            {"https://tv.sohu.com/s/center/index.html#/", "", "创作中心未提供活动列表，可添加指定话题"},
 	"youtube":         {"https://studio.youtube.com/", "", "手动查看 Studio 中的定向邀请"},
@@ -57,6 +58,9 @@ func ReadActivities(ctx context.Context, b *browser.Browser, id string) ([]activ
 	src := ActivitySource(id)
 	if !ScansActivities(id) {
 		return nil, fmt.Errorf("%s 需要手动登记", src.Name)
+	}
+	if id == "juejin" {
+		return readJuejinActivities(ctx, b)
 	}
 	cfg := campaignPages[id]
 	if cfg.match != "" {

@@ -1,7 +1,7 @@
 import { Activities, type Campaign, type ActivityInfo, type Policy } from "./mygo";
 import { toast } from "./state";
 import { esc } from "./util";
-import { loadActivities, supports, supportsArticle } from "./activity";
+import { loadActivities, supports, supportsArticle, supportsVideo } from "./activity";
 
 function dialog(title:string, html:string, save:(form:FormData)=>Promise<void>, onOpen?:(dlg:HTMLDialogElement)=>void){
   const dlg=document.createElement("dialog");
@@ -50,23 +50,31 @@ function deadline(s?:number){
  return new Date(t.getTime()-t.getTimezoneOffset()*60000).toISOString().slice(0,16);
 }
 
+function kindOptions(platform: string, selected: string) {
+  const opts: [string, string][] = [];
+  const hasV = supportsVideo(platform);
+  const hasA = supportsArticle(platform);
+  if (hasV) opts.push(["video", "视频"]);
+  if (hasA) opts.push(["article", "图文"]);
+  if (hasV && hasA) opts.push(["both", "视频和图文"]);
+  const pick = opts.some(([k]) => k === selected) ? selected : (opts[0]?.[0] ?? "video");
+  return opts.map(([k, v]) => `<option value="${k}" ${pick === k ? "selected" : ""}>${v}</option>`).join("");
+}
+
 export function campaignDialog(d:ActivityInfo,a?:Campaign,platform=""){
  const target=a?.platform || platform;
  const sources=d.sources.filter(s=>supports(s.platform)&&(!target||s.platform===target));
  if(!sources.length)return toast("请先在定时发布中勾选支持话题关联的平台",true);
  const initialPlatform = a?.platform || platform || sources[0]!.platform;
  const hasArticle = !!a?.kinds?.includes("article");
- const hasVideo = !a?.kinds?.length || a.kinds.includes("video");
- const kindValue = hasVideo && hasArticle ? "both" : hasArticle ? "article" : "video";
+ const hasVideo = a ? (!a.kinds?.length || a.kinds.includes("video")) : supportsVideo(initialPlatform);
+ const kindValue = hasVideo && hasArticle ? "both" : (hasArticle || !hasVideo) ? "article" : "video";
  const actions={...(a?.publishURL?{link:"从官方投稿入口关联"}:{}),topic:"带指定话题（含已自行报名）",claim:"领取免费任务后带话题",signup:"免费报名后带话题"};
  dialog("设置活动参加方式",`
     <small class="muted">先看官方详情，填好话题、截止时间和投稿要求。保存后供后续发布时使用，参与结果在「参与记录」里查看。</small>
     <div class="row"><label>平台<select name="platform">${sources.map(s=>`<option value="${s.platform}" ${s.platform===initialPlatform?"selected":""}>${esc(s.name)}</option>`).join("")}</select></label>
     <label>参与方式<select name="method">${Object.entries(actions).map(([k,v])=>`<option value="${k}" ${a?.method===k?"selected":""}>${v}</option>`).join("")}</select></label></div>
-    <label>素材类型<select name="kind">
-      <option value="video" ${kindValue==="video"?"selected":""}>视频</option>
-      ${supportsArticle(initialPlatform)?`<option value="article" ${kindValue==="article"?"selected":""}>图文</option><option value="both" ${kindValue==="both"?"selected":""}>视频和图文</option>`:""}
-    </select></label>
+    <label>素材类型<select name="kind">${kindOptions(initialPlatform, kindValue)}</select></label>
     <label>活动名称<input required name="name" value="${esc(a?.name??"")}" maxlength="128"></label>
     <label>官方活动详情链接<input name="link" type="url" value="${esc(a?.link??"")}" placeholder="https://"></label>
     <div class="row"><label>指定话题<input required name="topic" value="${esc(a?.topic??"")}" placeholder="不含 #"></label>
@@ -95,9 +103,7 @@ export function campaignDialog(d:ActivityInfo,a?:Campaign,platform=""){
      if(!platSel||!kindSel)return;
      platSel.onchange=()=>{
        const prev=kindSel.value;
-       const allowArticle=supportsArticle(platSel.value);
-       kindSel.innerHTML=`<option value="video">视频</option>${allowArticle?'<option value="article">图文</option><option value="both">视频和图文</option>':""}`;
-       kindSel.value=allowArticle&&["video","article","both"].includes(prev)?prev:"video";
+       kindSel.innerHTML=kindOptions(platSel.value, prev);
      };
    });
 }

@@ -59,7 +59,7 @@ func Enroll(ctx context.Context, b *browser.Browser, plan activity.Plan, m store
 
 func TopicSupported(platform string) bool {
 	switch platform {
-	case "bilibili", "douyin", "kuaishou", "xiaohongshu", "weixin-channels", "sohu", "sohuhao", "csdn", "baijiahao", "zhihu":
+	case "bilibili", "douyin", "kuaishou", "xiaohongshu", "weixin-channels", "sohu", "sohuhao", "csdn", "baijiahao", "zhihu", "juejin":
 		return true
 	}
 	return false
@@ -68,9 +68,12 @@ func TopicSupported(platform string) bool {
 func TopicSupportedFor(platform string, kind store.Kind) bool {
 	if kind == store.KindArticle {
 		switch platform {
-		case "xiaohongshu", "douyin", "kuaishou", "weixin-channels", "sohu", "sohuhao", "zhihu", "csdn":
+		case "xiaohongshu", "douyin", "kuaishou", "weixin-channels", "sohu", "sohuhao", "zhihu", "csdn", "juejin":
 			return true
 		}
+		return false
+	}
+	if platform == "juejin" {
 		return false
 	}
 	return kind == store.KindVideo && TopicSupported(platform)
