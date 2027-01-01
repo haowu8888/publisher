@@ -214,6 +214,11 @@ var blankLines = regexp.MustCompile(`\n{3,}`)
 // lines came out 2 over and was refused (作品描述超过字数限制). It keeps at
 // most one empty line in a row.
 func kuaishouFit(text string, tags []string) string {
+	// Kuaishou counts URL fragments such as #section as ordinary topics.
+	text = textLink.ReplaceAllStringFunc(text, func(link string) string {
+		address, _, _ := strings.Cut(link, "#")
+		return address
+	})
 	text = blankLines.ReplaceAllString(text, "\n\n")
 	n := kuaishouLimits.textRoom(tags)
 	s := cutText(text, n)

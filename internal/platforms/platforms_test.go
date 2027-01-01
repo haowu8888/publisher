@@ -209,6 +209,14 @@ func TestKuaishouFit(t *testing.T) {
 	}
 }
 
+func TestKuaishouFitLinkFragments(t *testing.T) {
+	text := "正文 #真实话题\n来源：https://docs.trae.cn/ide_get-started-with-the-agent-window?lang=zh#选择运行环境\nhttps://example.com/a%23b#section\nhttps://example.org/article"
+	want := "正文 #真实话题\n来源：https://docs.trae.cn/ide_get-started-with-the-agent-window?lang=zh\nhttps://example.com/a%23b\nhttps://example.org/article"
+	if got := kuaishouFit(text, []string{"AI", "人工智能", "TRAE"}); got != want {
+		t.Errorf("kuaishouFit() = %q, want %q", got, want)
+	}
+}
+
 func TestStripLinks(t *testing.T) {
 	for in, want := range map[string]string{
 		"看这里 https://github.com/a/b，很好用":          "看这里 ，很好用",
