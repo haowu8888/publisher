@@ -23,9 +23,10 @@ type Browser struct {
 	profileDir string
 	headless   bool
 
-	mu sync.Mutex
-	b  *rod.Browser
-	l  *launcher.Launcher
+	mu          sync.Mutex
+	b           *rod.Browser
+	l           *launcher.Launcher
+	beforeClose func()
 	// last is the tab Page opened last, which for a task is its form.
 	last *rod.Page
 }
@@ -229,8 +230,23 @@ func alive(b *rod.Browser) bool {
 	return err == nil
 }
 
+// BeforeClose registers fn to run before Close quits a running browser,
+// such as persisting session cookies before Chrome exits.
+func (x *Browser) BeforeClose(fn func()) {
+	x.mu.Lock()
+	x.beforeClose = fn
+	x.mu.Unlock()
+}
+
 // Close quits the browser.
 func (x *Browser) Close() {
+	x.mu.Lock()
+	fn := x.beforeClose
+	has := x.b != nil
+	x.mu.Unlock()
+	if has && fn != nil {
+		fn()
+	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.closeLocked()

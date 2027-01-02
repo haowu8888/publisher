@@ -321,10 +321,16 @@ var All = []*Platform{
 		AutoNote: "全自动只保存到草稿箱，群发需在公众号后台扫码确认",
 	},
 	{
+		// BDUSS on baidu.com can outlive Baijiahao's own bjhStoken and its
+		// session cookies (PHPSESSID, XF*), which Chrome drops on exit, so
+		// login is checked via the creator center and session cookies are
+		// persisted across browser restarts.
 		ID: "baijiahao", Name: "百家号", Kinds: videoText,
-		HomeURL: "https://baijiahao.baidu.com/builder/rc/home",
-		Cookie:  "BDUSS", CookieDomain: "baidu.com",
+		HomeURL:       "https://baijiahao.baidu.com/builder/rc/home",
+		LoginMark:     "/login",
+		LoggedInMark:  "builder/rc/",
 		CookieDomains: []string{"baidu.com"},
+		KeepSession:   true,
 		Check:         checkBaijiahao,
 		Publish:       publishBaijiahao,
 		Stats:         readCounts(statsBaijiahao),
@@ -624,6 +630,9 @@ func (p *Platform) Login(ctx context.Context, b *browser.Browser) error {
 			ok = p.landedLoggedIn(info.URL)
 		}
 		if ok {
+			if p.KeepSession {
+				_ = page.Timeout(5 * time.Second).WaitLoad()
+			}
 			page.Close()
 			if p.KeepSession {
 				KeepSessions(b)
@@ -646,7 +655,21 @@ func KeepSessions(b *browser.Browser) error {
 	if err != nil {
 		return err
 	}
-	return b.SetCookies(lasting(cookies, time.Now().Add(sessionKeep)))
+	params := lasting(cookies, time.Now().Add(sessionKeep))
+	if len(params) == 0 {
+		return nil
+	}
+	if err := b.SetCookies(params); err == nil {
+		return nil
+	}
+	// Fall back to one at a time so a cookie Chrome refuses does not block the rest.
+	var firstErr error
+	for _, p := range params {
+		if err := b.SetCookies([]*proto.NetworkCookieParam{p}); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // lasting returns the session cookies of the platforms with KeepSession,
@@ -657,8 +680,12 @@ func lasting(cookies []*proto.NetworkCookie, until time.Time) []*proto.NetworkCo
 		if !c.Session || !slices.ContainsFunc(All, func(p *Platform) bool { return p.KeepSession && p.Owns(c.Domain) }) {
 			continue
 		}
+		path := c.Path
+		if path == "" {
+			path = "/"
+		}
 		p := &proto.NetworkCookieParam{
-			Name: c.Name, Value: c.Value, Path: c.Path,
+			Name: c.Name, Value: c.Value, Path: path,
 			Secure: c.Secure, HTTPOnly: c.HTTPOnly, SameSite: c.SameSite, Priority: c.Priority,
 			Expires: proto.TimeSinceEpoch(until.Unix()),
 		}
@@ -670,7 +697,7 @@ func lasting(cookies []*proto.NetworkCookie, until time.Time) []*proto.NetworkCo
 			if c.Secure {
 				scheme = "https://"
 			}
-			p.URL = scheme + c.Domain + c.Path
+			p.URL = scheme + c.Domain + path
 		}
 		out = append(out, p)
 	}

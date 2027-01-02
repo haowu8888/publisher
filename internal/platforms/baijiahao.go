@@ -7,6 +7,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"net/url"
 	"os"
 	"regexp"
 	"time"
@@ -31,8 +32,31 @@ func publishBaijiahao(ctx context.Context, b *browser.Browser, j Job) error {
 // draft it keeps in the browser's storage, which it would fill the form
 // with: the last material's cover, say, or the last video beside this one.
 func bjhOpen(ctx context.Context, b *browser.Browser, typ string, j Job) (*rod.Page, error) {
-	return openFresh(ctx, b, "https://baijiahao.baidu.com/robots.txt",
+	page, err := openFresh(ctx, b, "https://baijiahao.baidu.com/robots.txt",
 		"https://baijiahao.baidu.com/builder/rc/edit?type="+typ, `^edit-.+-(`+typ+`|localReload)$`, j)
+	if err != nil {
+		return nil, err
+	}
+	// Baidu SSO may briefly hop through passport.baidu.com to refresh
+	// bjhStoken from BDUSS before landing back on the editor.
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); {
+		info, err := page.Timeout(evalTimeout).Info()
+		if err != nil || !isBjhSSO(info.URL) {
+			break
+		}
+		if err := sleep(ctx, 500*time.Millisecond); err != nil {
+			return nil, err
+		}
+	}
+	return page, nil
+}
+
+func isBjhSSO(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	return u.Host == "passport.baidu.com" || u.Host == "wappass.baidu.com"
 }
 
 // bjhVideo uploads a video. Its form shows once the file is chosen and is

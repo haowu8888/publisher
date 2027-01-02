@@ -161,16 +161,65 @@ func TestLasting(t *testing.T) {
 		{Name: "NTES_SESS", Value: "v", Domain: ".163.com", Path: "/", Session: true, HTTPOnly: true},
 		{Name: "a", Value: "v", Domain: "mp.163.com", Path: "/", Session: true, Secure: true},
 		{Name: "P_INFO", Value: "v", Domain: ".163.com", Path: "/", Expires: 1800000000},
+		{Name: "PHPSESSID", Value: "s", Domain: "baijiahao.baidu.com", Path: "/", Session: true},
+		{Name: "XFCS", Value: "x", Domain: "baijiahao.baidu.com", Path: "", Session: true},
+		{Name: "BDUSS", Value: "b", Domain: ".baidu.com", Path: "/", Expires: 1800000000},
 		{Name: "SESSDATA", Value: "v", Domain: ".bilibili.com", Path: "/", Session: true},
 	}, until)
-	if len(got) != 2 {
-		t.Fatalf("got %d cookies, want the 2 session cookies of 163.com", len(got))
+	if len(got) != 4 {
+		t.Fatalf("got %d cookies, want the 4 session cookies of 163.com and baidu.com", len(got))
 	}
 	if got[0].Domain != ".163.com" || got[0].Expires != 1900000000 || !got[0].HTTPOnly {
 		t.Errorf("domain cookie: %+v", got[0])
 	}
 	if got[1].Domain != "" || got[1].URL != "https://mp.163.com/" {
 		t.Errorf("host-only cookie: %+v", got[1])
+	}
+	if got[2].Domain != "" || got[2].URL != "http://baijiahao.baidu.com/" || got[2].Expires != 1900000000 {
+		t.Errorf("baijiahao PHPSESSID cookie: %+v", got[2])
+	}
+	if got[3].Domain != "" || got[3].URL != "http://baijiahao.baidu.com/" || got[3].Path != "/" {
+		t.Errorf("baijiahao XFCS cookie: %+v", got[3])
+	}
+}
+
+func TestBaijiahaoLoginRecognition(t *testing.T) {
+	p := Get("baijiahao")
+	if p == nil {
+		t.Fatal("baijiahao platform missing")
+	}
+	if !p.KeepSession {
+		t.Errorf("baijiahao.KeepSession = false, want true")
+	}
+	if p.Cookie != "" {
+		t.Errorf("baijiahao.Cookie = %q, want empty so CheckLogin verifies creator center", p.Cookie)
+	}
+	for _, c := range []struct {
+		url  string
+		want bool
+	}{
+		{"https://baijiahao.baidu.com/builder/rc/home", true},
+		{"https://baijiahao.baidu.com/builder/rc/edit?type=videoV2", true},
+		{"https://baijiahao.baidu.com/builder/theme/bjh/login", false},
+		{"https://baijiahao.baidu.com/pcui/register/index", false},
+		{"https://passport.baidu.com/v2/?login", false},
+	} {
+		if got := p.landedLoggedIn(c.url); got != c.want {
+			t.Errorf("landedLoggedIn(%q) = %v, want %v", c.url, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		url  string
+		want bool
+	}{
+		{"https://passport.baidu.com/v2/?login", true},
+		{"https://wappass.baidu.com/passport/", true},
+		{"https://baijiahao.baidu.com/builder/theme/bjh/login", false},
+		{"https://baijiahao.baidu.com/builder/rc/edit?type=videoV2", false},
+	} {
+		if got := isBjhSSO(c.url); got != c.want {
+			t.Errorf("isBjhSSO(%q) = %v, want %v", c.url, got, c.want)
+		}
 	}
 }
 

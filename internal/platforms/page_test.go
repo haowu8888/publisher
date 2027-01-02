@@ -10,6 +10,7 @@ import (
 	"publisher/internal/browser"
 
 	"github.com/go-rod/rod/lib/launcher"
+	"github.com/go-rod/rod/lib/proto"
 )
 
 // TestOpenFormAnswersDialogs reloads a page that asks before leaving, as
@@ -119,5 +120,54 @@ func TestUploadFailureAndFinish(t *testing.T) {
 	}
 	if want := "视频上传失败，页面显示：视频上传出错，请重新上传"; err.Error() != want {
 		t.Errorf("got %q, want %q", err, want)
+	}
+}
+
+// TestKeepSessionsPersistsAcrossRestart verifies that BeforeClose + KeepSessions
+// turns Baijiahao's host-only session cookies into persistent cookies that
+// survive closing and reopening the automation Chrome profile.
+func TestKeepSessionsPersistsAcrossRestart(t *testing.T) {
+	if _, ok := launcher.LookPath(); !ok {
+		t.Skip("no Chrome")
+	}
+	profile := filepath.Join(t.TempDir(), "profile")
+	b := browser.NewHeadless(profile)
+	b.BeforeClose(func() { _ = KeepSessions(b) })
+	rb, err := b.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rb.SetCookies([]*proto.NetworkCookieParam{
+		{Name: "PHPSESSID", Value: "sess123", URL: "http://baijiahao.baidu.com/", Path: "/"},
+		{Name: "XFCS", Value: "xfcs456", URL: "http://baijiahao.baidu.com/", Path: "/"},
+	}); err != nil {
+		b.Close()
+		t.Fatal(err)
+	}
+	b.Close()
+
+	b2 := browser.NewHeadless(profile)
+	defer b2.Close()
+	if _, err := b2.Get(); err != nil {
+		t.Fatal(err)
+	}
+	cookies, err := b2.Cookies()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]*proto.NetworkCookie{}
+	for _, c := range cookies {
+		if c.Domain == "baijiahao.baidu.com" {
+			found[c.Name] = c
+		}
+	}
+	for name, val := range map[string]string{"PHPSESSID": "sess123", "XFCS": "xfcs456"} {
+		c := found[name]
+		if c == nil || c.Value != val {
+			t.Fatalf("cookie %s missing after restart: %+v", name, c)
+		}
+		if c.Session || c.Expires <= 0 {
+			t.Errorf("cookie %s remained session cookie after restart: %+v", name, c)
+		}
 	}
 }

@@ -38,6 +38,7 @@ func main() {
 	}
 	mygo.Bind(&Words{store: s})
 	b := browser.New(filepath.Join(dir, "chrome-profile"))
+	b.BeforeClose(func() { _ = platforms.KeepSessions(b) })
 	accounts := &Accounts{store: s, browser: b}
 	alert := &alerts{store: s}
 	q := queue.New(s, b, filepath.Join(dir, "shots"), func(t store.Task) {

@@ -656,13 +656,16 @@ func (a *Accounts) importCookies(cookies []cookiesync.Cookie) (any, error) {
 			res.Imported++
 		}
 	}
+	// Persist session cookies (such as Baijiahao's and NetEase's) right away so
+	// they survive even if Chrome is closed before a task or login check runs.
+	platforms.KeepSessions(a.browser)
 	var slow []*platforms.Platform
 	for _, p := range platforms.All {
 		if !slices.ContainsFunc(cookies, func(c cookiesync.Cookie) bool { return p.Owns(c.Domain) }) {
 			continue
 		}
 		sp := SyncPlatform{ID: p.ID, Name: p.Name, Status: "checking"}
-		if p.Cookie != "" {
+		if p.Cookie != "" && p.LoginText == "" {
 			ok, _ := p.CheckLogin(context.Background(), a.browser)
 			a.record(p, ok)
 			sp.Status = map[bool]string{true: "loggedIn", false: "loggedOut"}[ok]
